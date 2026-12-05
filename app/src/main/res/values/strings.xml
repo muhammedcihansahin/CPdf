@@ -181,4 +181,20 @@
     <string name="library_folder_color_violet">Eflatun Mor</string>
     <string name="library_folder_color_teal">Deniz Turkuazı</string>
     <string name="library_folder_color_slate">Kurşun Grisi</string>
+
+    <string name="editor_fullscreen_enter_cd">Tam ekran modu</string>
+    <string name="editor_fullscreen_exit_cd">Tam ekrandan çık</string>
+    <string name="editor_width_lock_cd">Yatay genişlik kilidi</string>
+    <string name="editor_width_lock_on">Genişlik kilidi açık</string>
+    <string name="editor_width_lock_off">Genişlik kilidi kapalı</string>
+    <string name="editor_reading_filter_cd">Okuma filtresi</string>
+    <string name="editor_filter_normal">Normal Sayfa</string>
+    <string name="editor_filter_night">Gece Modu (Karanlık Sayfa)</string>
+    <string name="editor_filter_sepia">Sepya (Sıcak Kağıt)</string>
+    <string name="editor_more_options_cd">Diğer seçenekler</string>
+    <string name="editor_menu_go_to_page">Sayfaya Git</string>
+    <string name="editor_menu_export_pdf">PDF Olarak Dışa Aktar</string>
+    <string name="editor_menu_gesture_settings">Jest Ayarları</string>
+    <string name="editor_menu_gesture_guide">Özel Jest Rehberi</string>
+    <string name="editor_fast_scroll_page_format">Sayfa %1$d / %2$d</string>
 </resources>

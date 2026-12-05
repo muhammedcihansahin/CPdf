@@ -212,4 +212,45 @@ class PdfViewportMathTest {
         assertEquals(123.5f, updated.pages[0].leftPt, 0.01f)
         assertEquals(0f, updated.pages[1].leftPt, 0.01f)
     }
+
+    @Test
+    fun clampScroll_withLockHorizontal_alwaysCentersEvenWhenWide() {
+        val locked = PdfViewportMath.clampScroll(
+            scrollX = 720f,
+            scrollY = 300f,
+            contentWidthPx = 2200f,
+            contentHeightPx = 4000f,
+            viewportWidthPx = 1000,
+            viewportHeightPx = 1800,
+            paddingPx = 24f,
+            lockHorizontal = true
+        )
+        // -(1000 - 2200) * 0.5f = +600f centered horizontally regardless of scrollX=720f
+        assertEquals(600f, locked.scrollX, 0.01f)
+        assertEquals(300f, locked.scrollY, 0.01f)
+    }
+
+    @Test
+    fun scrollFractionAndPageIndexConversionRoundTripAccurately() {
+        val contentH = 10_000f
+        val viewportH = 2_000
+        val padding = 24f
+        // minY = -24f, maxY = 10_000 - 2_000 + 24 = 8_024f, span = 8_048f
+        assertEquals(0f, PdfViewportMath.computeScrollFraction(-24f, contentH, viewportH, padding), 0.001f)
+        assertEquals(1f, PdfViewportMath.computeScrollFraction(8024f, contentH, viewportH, padding), 0.001f)
+        assertEquals(0.5f, PdfViewportMath.computeScrollFraction(4000f, contentH, viewportH, padding), 0.001f)
+
+        val roundTripY = PdfViewportMath.computeScrollYForFraction(0.35f, contentH, viewportH, padding)
+        val roundTripFraction = PdfViewportMath.computeScrollFraction(roundTripY, contentH, viewportH, padding)
+        assertEquals(0.35f, roundTripFraction, 0.001f)
+
+        // Fits inside viewport -> fraction 0f, centered Y
+        assertEquals(0f, PdfViewportMath.computeScrollFraction(100f, 1200f, viewportH, padding), 0.001f)
+        assertEquals(-400f, PdfViewportMath.computeScrollYForFraction(0.8f, 1200f, viewportH, padding), 0.01f)
+
+        assertEquals(0, PdfViewportMath.pageIndexForFraction(1, 0.7f))
+        assertEquals(0, PdfViewportMath.pageIndexForFraction(101, 0f))
+        assertEquals(50, PdfViewportMath.pageIndexForFraction(101, 0.5f))
+        assertEquals(100, PdfViewportMath.pageIndexForFraction(101, 1f))
+    }
 }

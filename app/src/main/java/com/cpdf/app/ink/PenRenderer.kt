@@ -50,6 +50,12 @@ class PenRenderer {
         blendMode = BlendMode.MULTIPLY
     }
 
+    fun setNightPaperMode(enabled: Boolean) {
+        val mode = if (enabled) BlendMode.SCREEN else BlendMode.MULTIPLY
+        highlighterStrokePaint.blendMode = mode
+        highlighterFillPaint.blendMode = mode
+    }
+
     fun drawPageStrokes(
         canvas: Canvas,
         strokes: List<InkStroke>,

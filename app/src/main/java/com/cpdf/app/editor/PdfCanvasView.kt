@@ -2,9 +2,12 @@ package com.cpdf.app.editor
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
@@ -38,6 +41,8 @@ import com.cpdf.app.pdf.PdfRenderCoordinator
 import com.cpdf.app.pdf.PdfTileCache
 import com.cpdf.app.pdf.PdfTileKey
 import com.cpdf.app.pdf.PdfViewportMath
+import com.cpdf.app.pdf.ReadingFilterMatrix
+import com.cpdf.app.pdf.ReadingFilterMode
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.hypot
@@ -53,6 +58,12 @@ class PdfCanvasView @JvmOverloads constructor(
 
     interface ViewportListener {
         fun onViewportChanged(currentPage: Int, pageCount: Int, zoomPercent: Int)
+        fun onScrollProgressChanged(
+            fraction: Float,
+            currentPage: Int,
+            pageCount: Int,
+            userScrolling: Boolean
+        ) {}
     }
 
     interface PageOverlayDrawer {
@@ -86,6 +97,45 @@ class PdfCanvasView @JvmOverloads constructor(
             updateEraserRingColors()
         }
     var eraserRadiusPt: Float = DEFAULT_ERASER_RADIUS_PT
+
+    var readingFilterMode: ReadingFilterMode = ReadingFilterMode.NORMAL
+        set(value) {
+            field = value
+            val matrix = ReadingFilterMatrix.colorMatrixValues(value)
+            bitmapPaint.colorFilter = matrix?.let { ColorMatrixColorFilter(ColorMatrix(it)) }
+            pagePaperPaint.color = ReadingFilterMatrix.paperFallbackColor(value)
+            pageBorderPaint.color = ReadingFilterMatrix.pageBorderColor(value, defaultBorderColor)
+            val isSysDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+            activeBackdropColor = ReadingFilterMatrix.backdropColor(
+                mode = value,
+                defaultBackdropColor = defaultBackdropColor,
+                isSystemDark = isSysDark
+            )
+            penRenderer.setNightPaperMode(value == ReadingFilterMode.NIGHT)
+            invalidate()
+        }
+
+    var fitToWidthLocked: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (value) {
+                if (!scroller.isFinished) scroller.abortAnimation()
+                if (layout.pageCount > 0 && width > 0 && height > 0) {
+                    val centerDocY = (scrollYPos + height * 0.5f) / getEffectiveScale()
+                    zoomFactor = 1f
+                    recomputeFitScale(preserveCenter = false)
+                    scrollYPos = centerDocY * getEffectiveScale() - height * 0.5f
+                    clampCurrentScroll()
+                    notifyViewportChanged(force = true)
+                    scheduleRenderTasks()
+                } else {
+                    zoomFactor = 1f
+                }
+                invalidate()
+            }
+        }
 
     private var session: PdfDocumentSession? = null
     private var tileCache: PdfTileCache? = null
@@ -138,6 +188,9 @@ class PdfCanvasView @JvmOverloads constructor(
     private val pageRectF = RectF()
     private val tileDstRectF = RectF()
     private val srcRect = Rect()
+    private val defaultBackdropColor = ContextCompat.getColor(context, R.color.cpdf_canvas_backdrop)
+    private val defaultBorderColor = ContextCompat.getColor(context, R.color.cpdf_page_border)
+    private var activeBackdropColor = defaultBackdropColor
     private val pageShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = ContextCompat.getColor(context, R.color.cpdf_page_shadow)
         style = Paint.Style.FILL
@@ -147,7 +200,7 @@ class PdfCanvasView @JvmOverloads constructor(
         style = Paint.Style.FILL
     }
     private val pageBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ContextCompat.getColor(context, R.color.cpdf_page_border)
+        color = defaultBorderColor
         style = Paint.Style.STROKE
         strokeWidth = 1f * density
     }
@@ -161,7 +214,6 @@ class PdfCanvasView @JvmOverloads constructor(
         strokeWidth = 1.75f * density
         color = 0xCCDC2626.toInt()
     }
-    private val backdropColor = ContextCompat.getColor(context, R.color.cpdf_canvas_backdrop)
 
     private val renderScheduleRunnable = Runnable {
         renderSchedulePending = false
@@ -482,10 +534,12 @@ class PdfCanvasView @JvmOverloads constructor(
 
     fun panBy(dxPx: Float, dyPx: Float) {
         if (layout.pageCount == 0) return
-        scrollXPos += dxPx
+        if (!fitToWidthLocked) {
+            scrollXPos += dxPx
+        }
         scrollYPos += dyPx
         clampCurrentScroll()
-        notifyViewportChanged()
+        notifyViewportChanged(userScrolling = true)
         scheduleRenderTasks()
         invalidate()
     }
@@ -498,7 +552,7 @@ class PdfCanvasView @JvmOverloads constructor(
 
         val minX: Int
         val maxX: Int
-        if (contentW <= width) {
+        if (fitToWidthLocked || contentW <= width) {
             val centered = (-(width - contentW) * 0.5f).roundToInt()
             minX = centered
             maxX = centered
@@ -521,7 +575,7 @@ class PdfCanvasView @JvmOverloads constructor(
         scroller.fling(
             scrollXPos.roundToInt(),
             scrollYPos.roundToInt(),
-            velocityX.roundToInt(),
+            if (fitToWidthLocked) 0 else velocityX.roundToInt(),
             velocityY.roundToInt(),
             minX,
             maxX,
@@ -532,7 +586,7 @@ class PdfCanvasView @JvmOverloads constructor(
     }
 
     fun zoomAround(scaleFactor: Float, focusX: Float, focusY: Float) {
-        if (layout.pageCount == 0 || scaleFactor <= 0f) return
+        if (fitToWidthLocked || layout.pageCount == 0 || scaleFactor <= 0f) return
         val oldEffective = getEffectiveScale()
         val newZoom = (zoomFactor * scaleFactor).coerceIn(MIN_ZOOM, MAX_ZOOM)
         if (abs(newZoom - zoomFactor) < 0.0005f) return
@@ -558,6 +612,7 @@ class PdfCanvasView @JvmOverloads constructor(
     fun resetZoomToFit() {
         if (layout.pageCount == 0 || width <= 0 || height <= 0) return
         if (!scroller.isFinished) scroller.abortAnimation()
+        if (fitToWidthLocked) return
         val factor = 1f / zoomFactor
         zoomAround(factor, width * 0.5f, height * 0.5f)
     }
@@ -569,7 +624,32 @@ class PdfCanvasView @JvmOverloads constructor(
         val scale = getEffectiveScale()
         scrollYPos = page.topPt * scale - (8f * density)
         clampCurrentScroll()
-        notifyViewportChanged()
+        notifyViewportChanged(userScrolling = true)
+        scheduleRenderTasks()
+        invalidate()
+    }
+
+    fun getScrollFraction(): Float {
+        if (layout.pageCount == 0 || height <= 0) return 0f
+        return PdfViewportMath.computeScrollFraction(
+            scrollY = scrollYPos,
+            contentHeightPx = layout.totalHeightPt * getEffectiveScale(),
+            viewportHeightPx = height,
+            paddingPx = verticalPaddingPx
+        )
+    }
+
+    fun scrollToFraction(fraction: Float) {
+        if (layout.pageCount == 0 || height <= 0) return
+        if (!scroller.isFinished) scroller.abortAnimation()
+        scrollYPos = PdfViewportMath.computeScrollYForFraction(
+            fraction = fraction,
+            contentHeightPx = layout.totalHeightPt * getEffectiveScale(),
+            viewportHeightPx = height,
+            paddingPx = verticalPaddingPx
+        )
+        clampCurrentScroll()
+        notifyViewportChanged(userScrolling = true)
         scheduleRenderTasks()
         invalidate()
     }
@@ -617,7 +697,7 @@ class PdfCanvasView @JvmOverloads constructor(
             scrollXPos = scroller.currX.toFloat()
             scrollYPos = scroller.currY.toFloat()
             clampCurrentScroll()
-            notifyViewportChanged()
+            notifyViewportChanged(userScrolling = true)
             scheduleRenderTasks()
             postInvalidateOnAnimation()
         }
@@ -641,7 +721,7 @@ class PdfCanvasView @JvmOverloads constructor(
     }
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(backdropColor)
+        canvas.drawColor(activeBackdropColor)
         if (layout.pageCount == 0 || width <= 0 || height <= 0) return
 
         val cache = tileCache
@@ -952,13 +1032,14 @@ class PdfCanvasView @JvmOverloads constructor(
             contentHeightPx = layout.totalHeightPt * scale,
             viewportWidthPx = width,
             viewportHeightPx = height,
-            paddingPx = verticalPaddingPx
+            paddingPx = verticalPaddingPx,
+            lockHorizontal = fitToWidthLocked
         )
         scrollXPos = clamped.scrollX
         scrollYPos = clamped.scrollY
     }
 
-    private fun notifyViewportChanged(force: Boolean = false) {
+    private fun notifyViewportChanged(force: Boolean = false, userScrolling: Boolean = false) {
         val pageCount = layout.pageCount
         val currentPage = getCurrentPageIndex().coerceAtLeast(0)
         val zoomPercent = getZoomPercent()
@@ -972,6 +1053,14 @@ class PdfCanvasView @JvmOverloads constructor(
             lastReportedPageCount = pageCount
             lastReportedZoom = zoomPercent
             listener.onViewportChanged(currentPage, pageCount, zoomPercent)
+        }
+        if (listener != null && pageCount > 0) {
+            listener.onScrollProgressChanged(
+                fraction = getScrollFraction(),
+                currentPage = currentPage,
+                pageCount = pageCount,
+                userScrolling = userScrolling
+            )
         }
 
         if (width > 0 && height > 0 && pageCount > 0) {

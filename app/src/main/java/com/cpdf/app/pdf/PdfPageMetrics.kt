@@ -298,9 +298,10 @@ object PdfViewportMath {
         contentHeightPx: Float,
         viewportWidthPx: Int,
         viewportHeightPx: Int,
-        paddingPx: Float = 0f
+        paddingPx: Float = 0f,
+        lockHorizontal: Boolean = false
     ): ScrollClampResult {
-        val clampedX = if (contentWidthPx <= viewportWidthPx) {
+        val clampedX = if (lockHorizontal || contentWidthPx <= viewportWidthPx) {
             -(viewportWidthPx - contentWidthPx) * 0.5f
         } else {
             val minX = -paddingPx
@@ -317,6 +318,40 @@ object PdfViewportMath {
         }
 
         return ScrollClampResult(clampedX, clampedY)
+    }
+
+    fun computeScrollFraction(
+        scrollY: Float,
+        contentHeightPx: Float,
+        viewportHeightPx: Int,
+        paddingPx: Float = 0f
+    ): Float {
+        if (viewportHeightPx <= 0 || contentHeightPx <= viewportHeightPx) return 0f
+        val minY = -paddingPx
+        val maxY = contentHeightPx - viewportHeightPx + paddingPx
+        val span = maxY - minY
+        if (span <= 0.5f) return 0f
+        return ((scrollY - minY) / span).coerceIn(0f, 1f)
+    }
+
+    fun computeScrollYForFraction(
+        fraction: Float,
+        contentHeightPx: Float,
+        viewportHeightPx: Int,
+        paddingPx: Float = 0f
+    ): Float {
+        if (contentHeightPx <= viewportHeightPx) {
+            return -(viewportHeightPx - contentHeightPx) * 0.5f
+        }
+        val minY = -paddingPx
+        val maxY = contentHeightPx - viewportHeightPx + paddingPx
+        val span = maxY - minY
+        return minY + fraction.coerceIn(0f, 1f) * span
+    }
+
+    fun pageIndexForFraction(pageCount: Int, fraction: Float): Int {
+        if (pageCount <= 1) return 0
+        return (fraction.coerceIn(0f, 1f) * (pageCount - 1)).roundToInt().coerceIn(0, pageCount - 1)
     }
 
     fun computePinchAnchorScroll(

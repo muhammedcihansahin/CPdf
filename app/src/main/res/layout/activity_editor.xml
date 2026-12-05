@@ -15,15 +15,15 @@
         android:elevation="2dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="8dp"
+        android:paddingHorizontal="6dp"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent">
 
         <ImageButton
             android:id="@+id/btnBack"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="@string/editor_back_cd"
             android:src="@android:drawable/ic_menu_revert"
@@ -32,7 +32,7 @@
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginHorizontal="8dp"
+            android:layout_marginHorizontal="6dp"
             android:layout_weight="1"
             android:orientation="vertical">
 
@@ -63,38 +63,49 @@
             style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"
             android:layout_height="40dp"
-            android:minWidth="52dp"
-            android:paddingHorizontal="6dp"
-            android:textSize="13sp"
+            android:minWidth="46dp"
+            android:paddingHorizontal="4dp"
+            android:textSize="12sp"
             tools:text="%100" />
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnPageJump"
-            style="@style/Widget.Material3.Button.TextButton"
-            android:layout_width="wrap_content"
-            android:layout_height="40dp"
-            android:minWidth="48dp"
-            android:paddingHorizontal="6dp"
-            android:text="@string/editor_go_to_page_confirm"
-            android:textSize="13sp" />
-
         <ImageButton
-            android:id="@+id/btnExportPdf"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
+            android:id="@+id/btnWidthLock"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/editor_export_pdf_cd"
+            android:contentDescription="@string/editor_width_lock_cd"
             android:padding="7dp"
-            android:src="@drawable/ic_export_pdf"
+            android:src="@drawable/ic_width_unlock"
             app:tint="?android:attr/textColorPrimary" />
 
         <ImageButton
-            android:id="@+id/btnGestureSettings"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
+            android:id="@+id/btnReadingFilter"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/editor_gesture_settings_cd"
-            android:src="@android:drawable/ic_menu_preferences"
+            android:contentDescription="@string/editor_reading_filter_cd"
+            android:padding="7dp"
+            android:src="@drawable/ic_reading_filter"
+            app:tint="?android:attr/textColorPrimary" />
+
+        <ImageButton
+            android:id="@+id/btnFullscreen"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/editor_fullscreen_enter_cd"
+            android:padding="7dp"
+            android:src="@drawable/ic_fullscreen"
+            app:tint="?android:attr/textColorPrimary" />
+
+        <ImageButton
+            android:id="@+id/btnMoreOptions"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/editor_more_options_cd"
+            android:padding="6dp"
+            android:src="@drawable/ic_more_vert"
             app:tint="?android:attr/textColorPrimary" />
     </LinearLayout>
 
@@ -106,6 +117,18 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/topBar" />
+
+    <com.cpdf.app.editor.FastPageScrubberView
+        android:id="@+id/fastPageScrubber"
+        android:layout_width="184dp"
+        android:layout_height="0dp"
+        android:paddingTop="56dp"
+        android:paddingBottom="76dp"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="@id/pdfCanvasView"
+        app:layout_constraintEnd_toEndOf="@id/pdfCanvasView"
+        app:layout_constraintTop_toTopOf="@id/pdfCanvasView"
+        tools:visibility="visible" />
 
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/cardModeIndicator"
@@ -132,6 +155,33 @@
             android:textSize="12sp"
             android:textStyle="bold"
             tools:text="Kaydırma" />
+    </com.google.android.material.card.MaterialCardView>
+
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/btnExitFullscreen"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_marginTop="14dp"
+        android:layout_marginEnd="14dp"
+        android:clickable="true"
+        android:contentDescription="@string/editor_fullscreen_exit_cd"
+        android:focusable="true"
+        android:visibility="gone"
+        app:cardBackgroundColor="@color/cpdf_pill_bg"
+        app:cardCornerRadius="20dp"
+        app:cardElevation="4dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        app:strokeWidth="0dp"
+        tools:visibility="visible">
+
+        <ImageView
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:layout_gravity="center"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_fullscreen_exit"
+            app:tint="@color/cpdf_pill_text" />
     </com.google.android.material.card.MaterialCardView>
 
     <com.cpdf.app.editor.FavoritePensBarView
@@ -178,18 +228,6 @@
                 android:textStyle="bold"
                 tools:text="1 / 250" />
         </com.google.android.material.card.MaterialCardView>
-
-        <com.google.android.material.slider.Slider
-            android:id="@+id/pageScrubber"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:value="1"
-            android:valueFrom="1"
-            android:valueTo="2"
-            android:visibility="gone"
-            app:labelBehavior="gone"
-            tools:visibility="visible" />
     </LinearLayout>
 
     <LinearLayout

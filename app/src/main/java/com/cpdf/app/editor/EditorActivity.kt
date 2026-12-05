@@ -6,20 +6,26 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.DocumentsContract
 import android.text.InputType
+import android.util.TypedValue
 import android.view.View
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.cpdf.app.R
 import com.cpdf.app.databinding.ActivityEditorBinding
@@ -38,6 +44,7 @@ import com.cpdf.app.model.GestureConfig
 import com.cpdf.app.pdf.PdfDocumentSession
 import com.cpdf.app.pdf.PdfRenderCoordinator
 import com.cpdf.app.pdf.PdfTileCache
+import com.cpdf.app.pdf.ReadingFilterMode
 import com.cpdf.app.storage.InkSidecarRepository
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
@@ -75,6 +82,19 @@ class EditorActivity : AppCompatActivity() {
     private var activeEraserMode: EraserMode = EraserMode.STROKE
     private var eraserRadiusPt: Float = PdfCanvasView.DEFAULT_ERASER_RADIUS_PT
 
+    private var readingFilterMode: ReadingFilterMode = ReadingFilterMode.NORMAL
+    private var fitToWidthLocked: Boolean = false
+    private var isFullscreen: Boolean = false
+    private var lastSystemBarsInsets: Insets = Insets.NONE
+
+    private val fullscreenBackCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            if (isFullscreen) {
+                setFullscreen(false)
+            }
+        }
+    }
+
     private val sidecarRepository by lazy {
         InkSidecarRepository(File(filesDir, InkSidecarRepository.SIDECAR_DIR_NAME))
     }
@@ -91,7 +111,6 @@ class EditorActivity : AppCompatActivity() {
 
     private var totalPages = 0
     private var currentPageIndex = 0
-    private var syncingSlider = false
 
     private var lastModeAction = GestureAction.IDLE
     private var lastModeIsStylus = false
@@ -119,9 +138,16 @@ class EditorActivity : AppCompatActivity() {
         binding = ActivityEditorBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        onBackPressedDispatcher.addCallback(this, fullscreenBackCallback)
+
         ViewCompat.setOnApplyWindowInsetsListener(binding.editorRoot) { view, insets ->
             val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            view.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
+            lastSystemBarsInsets = systemBars
+            if (isFullscreen) {
+                view.setPadding(0, 0, 0, 0)
+            } else {
+                view.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
+            }
             insets
         }
 
@@ -155,13 +181,30 @@ class EditorActivity : AppCompatActivity() {
         binding.btnBack.setOnClickListener { finish() }
         binding.btnErrorClose.setOnClickListener { finish() }
         binding.btnZoomReset.setOnClickListener {
-            binding.pdfCanvasView.resetZoomToFit()
+            if (fitToWidthLocked) {
+                showTransientPillNotice(
+                    message = getString(R.string.editor_width_lock_on),
+                    bgRes = R.color.cpdf_mode_draw_bg,
+                    textRes = R.color.cpdf_mode_draw_text,
+                    durationMs = SHAPE_NOTICE_DURATION_MS
+                )
+            } else {
+                binding.pdfCanvasView.resetZoomToFit()
+            }
         }
-        binding.btnPageJump.setOnClickListener { showGoToPageDialog() }
+        binding.btnWidthLock.setOnClickListener { toggleWidthLock() }
+        binding.btnReadingFilter.setOnClickListener { showReadingFilterMenu(it) }
+        binding.btnFullscreen.setOnClickListener { setFullscreen(true) }
+        binding.btnExitFullscreen.setOnClickListener { setFullscreen(false) }
+        binding.btnMoreOptions.setOnClickListener { showMoreOptionsMenu(it) }
         binding.cardPageIndicator.setOnClickListener { showGoToPageDialog() }
-        binding.btnExportPdf.setOnClickListener { showExportDialog() }
-        binding.btnGestureSettings.setOnClickListener { showGestureSettingsDialog() }
         binding.cardModeIndicator.setOnClickListener { showGestureSettingsDialog() }
+
+        binding.fastPageScrubber.listener = object : FastPageScrubberView.Listener {
+            override fun onScrubFraction(fraction: Float) {
+                binding.pdfCanvasView.scrollToFraction(fraction)
+            }
+        }
 
         binding.favoritePensBar.listener = object : FavoritePensBarView.Listener {
             override fun onPenPresetSelected(index: Int, preset: PenPreset) {
@@ -202,13 +245,20 @@ class EditorActivity : AppCompatActivity() {
                     currentPage + 1,
                     pageCount
                 )
-                if (pageCount > 1 && binding.pageScrubber.visibility == View.VISIBLE) {
-                    syncingSlider = true
-                    binding.pageScrubber.value = (currentPage + 1)
-                        .toFloat()
-                        .coerceIn(1f, pageCount.toFloat())
-                    syncingSlider = false
-                }
+            }
+
+            override fun onScrollProgressChanged(
+                fraction: Float,
+                currentPage: Int,
+                pageCount: Int,
+                userScrolling: Boolean
+            ) {
+                binding.fastPageScrubber.updateProgress(
+                    fraction = fraction,
+                    currentPage = currentPage,
+                    pageCount = pageCount,
+                    revealTemporarily = userScrolling
+                )
             }
         }
 
@@ -275,13 +325,6 @@ class EditorActivity : AppCompatActivity() {
                     ensurePagesLoadedAround(pageIndex..pageIndex)
                 }
                 scheduleAutoSave()
-            }
-        }
-
-        binding.pageScrubber.addOnChangeListener { _, value, fromUser ->
-            if (fromUser && !syncingSlider && totalPages > 1) {
-                val targetIndex = (value.roundToInt() - 1).coerceIn(0, totalPages - 1)
-                binding.pdfCanvasView.scrollToPage(targetIndex)
             }
         }
     }
@@ -406,6 +449,16 @@ class EditorActivity : AppCompatActivity() {
         binding.tvModeIndicator.text = text
         binding.cardModeIndicator.setCardBackgroundColor(ContextCompat.getColor(this, bgColorRes))
         binding.tvModeIndicator.setTextColor(ContextCompat.getColor(this, textColorRes))
+        if (documentSession != null) {
+            binding.cardModeIndicator.visibility = if (isFullscreen &&
+                !showingTransientNotice &&
+                action == GestureAction.IDLE
+            ) {
+                View.GONE
+            } else {
+                View.VISIBLE
+            }
+        }
     }
 
     private fun showTransientPillNotice(
@@ -416,6 +469,7 @@ class EditorActivity : AppCompatActivity() {
     ) {
         binding.tvModeIndicator.removeCallbacks(restoreModeRunnable)
         showingTransientNotice = true
+        binding.cardModeIndicator.visibility = View.VISIBLE
         binding.tvModeIndicator.text = message
         binding.cardModeIndicator.setCardBackgroundColor(ContextCompat.getColor(this, bgRes))
         binding.tvModeIndicator.setTextColor(ContextCompat.getColor(this, textRes))
@@ -474,25 +528,16 @@ class EditorActivity : AppCompatActivity() {
         binding.tvDocTitle.text = session.displayName
         binding.tvSaveStatus.text = getString(R.string.save_status_ready)
         binding.tvSaveStatus.visibility = View.VISIBLE
-        binding.btnExportPdf.visibility = View.VISIBLE
         binding.loadingContainer.visibility = View.GONE
         binding.errorContainer.visibility = View.GONE
         binding.pdfCanvasView.visibility = View.VISIBLE
-        binding.cardModeIndicator.visibility = View.VISIBLE
-        binding.favoritePensBar.visibility = View.VISIBLE
-        binding.bottomControls.visibility = View.VISIBLE
-        renderModePill(GestureAction.IDLE, isStylus = false, graceRemainingMs = 0L)
-
         if (totalPages > 1) {
-            syncingSlider = true
-            binding.pageScrubber.valueFrom = 1f
-            binding.pageScrubber.valueTo = totalPages.toFloat()
-            binding.pageScrubber.value = 1f
-            binding.pageScrubber.visibility = View.VISIBLE
-            syncingSlider = false
+            binding.fastPageScrubber.updateProgress(0f, 0, totalPages, revealTemporarily = false)
         } else {
-            binding.pageScrubber.visibility = View.GONE
+            binding.fastPageScrubber.hideImmediately()
         }
+        applyEditorChromeVisibility()
+        renderModePill(GestureAction.IDLE, isStylus = false, graceRemainingMs = 0L)
 
         binding.pdfCanvasView.setInkState(inkStore, commandStack)
         binding.pdfCanvasView.attachDocument(session, cache, coordinator)
@@ -861,20 +906,30 @@ class EditorActivity : AppCompatActivity() {
     }
 
     private fun showLoading() {
+        if (isFullscreen) {
+            setFullscreen(false)
+        }
         binding.loadingContainer.visibility = View.VISIBLE
         binding.errorContainer.visibility = View.GONE
         binding.tvSaveStatus.visibility = View.GONE
-        binding.btnExportPdf.visibility = View.GONE
+        binding.fastPageScrubber.visibility = View.GONE
+        binding.fastPageScrubber.hideImmediately()
+        binding.btnExitFullscreen.visibility = View.GONE
         binding.cardModeIndicator.visibility = View.GONE
         binding.favoritePensBar.visibility = View.GONE
         binding.bottomControls.visibility = View.GONE
     }
 
     private fun showError(message: String) {
+        if (isFullscreen) {
+            setFullscreen(false)
+        }
         binding.loadingContainer.visibility = View.GONE
         binding.pdfCanvasView.visibility = View.GONE
         binding.tvSaveStatus.visibility = View.GONE
-        binding.btnExportPdf.visibility = View.GONE
+        binding.fastPageScrubber.visibility = View.GONE
+        binding.fastPageScrubber.hideImmediately()
+        binding.btnExitFullscreen.visibility = View.GONE
         binding.cardModeIndicator.visibility = View.GONE
         binding.favoritePensBar.visibility = View.GONE
         binding.bottomControls.visibility = View.GONE
@@ -990,14 +1045,20 @@ class EditorActivity : AppCompatActivity() {
         eraserRadiusPt = prefs.getFloat(KEY_ERASER_RADIUS_PT, PdfCanvasView.DEFAULT_ERASER_RADIUS_PT)
             .coerceIn(6f, 32f)
         val barCollapsed = prefs.getBoolean(KEY_PEN_BAR_COLLAPSED, false)
+        readingFilterMode = ReadingFilterMode.fromKey(prefs.getString(KEY_READING_FILTER, null))
+        fitToWidthLocked = prefs.getBoolean(KEY_WIDTH_LOCK, false)
 
         binding.pdfCanvasView.updateGestureConfig(gestureConfig)
         binding.pdfCanvasView.applyPenPreset(favoritePresets[selectedPenIndex])
         binding.pdfCanvasView.activeEraserMode = activeEraserMode
         binding.pdfCanvasView.eraserRadiusPt = eraserRadiusPt
+        binding.pdfCanvasView.readingFilterMode = readingFilterMode
+        binding.pdfCanvasView.fitToWidthLocked = fitToWidthLocked
 
         binding.favoritePensBar.setState(favoritePresets, selectedPenIndex, activeEraserMode)
         binding.favoritePensBar.setCollapsed(barCollapsed)
+        updateReadingFilterUi()
+        updateWidthLockUi()
     }
 
     private fun saveGestureConfig(config: GestureConfig) {
@@ -1016,6 +1077,186 @@ class EditorActivity : AppCompatActivity() {
             .putString(KEY_ERASER_MODE, activeEraserMode.name)
             .putFloat(KEY_ERASER_RADIUS_PT, eraserRadiusPt)
             .apply()
+    }
+
+    private fun toggleWidthLock() {
+        fitToWidthLocked = !fitToWidthLocked
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_WIDTH_LOCK, fitToWidthLocked)
+            .apply()
+        binding.pdfCanvasView.fitToWidthLocked = fitToWidthLocked
+        updateWidthLockUi()
+        showTransientPillNotice(
+            message = getString(
+                if (fitToWidthLocked) R.string.editor_width_lock_on else R.string.editor_width_lock_off
+            ),
+            bgRes = if (fitToWidthLocked) R.color.cpdf_mode_draw_bg else R.color.cpdf_mode_scroll_bg,
+            textRes = if (fitToWidthLocked) R.color.cpdf_mode_draw_text else R.color.cpdf_mode_scroll_text,
+            durationMs = SHAPE_NOTICE_DURATION_MS
+        )
+    }
+
+    private fun updateWidthLockUi() {
+        binding.btnWidthLock.setImageResource(
+            if (fitToWidthLocked) R.drawable.ic_width_lock else R.drawable.ic_width_unlock
+        )
+        val tintColor = if (fitToWidthLocked) {
+            ContextCompat.getColor(this, R.color.cpdf_primary)
+        } else {
+            resolveAttrColor(android.R.attr.textColorPrimary)
+        }
+        binding.btnWidthLock.setColorFilter(tintColor)
+    }
+
+    private fun showReadingFilterMenu(anchor: View) {
+        PopupMenu(this, anchor).apply {
+            val checkPrefix = { mode: ReadingFilterMode ->
+                if (readingFilterMode == mode) "✓ " else ""
+            }
+            menu.add(
+                0,
+                MENU_FILTER_NORMAL,
+                0,
+                checkPrefix(ReadingFilterMode.NORMAL) + getString(R.string.editor_filter_normal)
+            )
+            menu.add(
+                0,
+                MENU_FILTER_NIGHT,
+                1,
+                checkPrefix(ReadingFilterMode.NIGHT) + getString(R.string.editor_filter_night)
+            )
+            menu.add(
+                0,
+                MENU_FILTER_SEPIA,
+                2,
+                checkPrefix(ReadingFilterMode.SEPIA) + getString(R.string.editor_filter_sepia)
+            )
+            setOnMenuItemClickListener { item ->
+                val chosen = when (item.itemId) {
+                    MENU_FILTER_NIGHT -> ReadingFilterMode.NIGHT
+                    MENU_FILTER_SEPIA -> ReadingFilterMode.SEPIA
+                    else -> ReadingFilterMode.NORMAL
+                }
+                if (chosen != readingFilterMode) {
+                    readingFilterMode = chosen
+                    getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                        .edit()
+                        .putString(KEY_READING_FILTER, chosen.key)
+                        .apply()
+                    binding.pdfCanvasView.readingFilterMode = chosen
+                    updateReadingFilterUi()
+                }
+                true
+            }
+            show()
+        }
+    }
+
+    private fun updateReadingFilterUi() {
+        val tintColor = if (readingFilterMode != ReadingFilterMode.NORMAL) {
+            ContextCompat.getColor(this, R.color.cpdf_primary)
+        } else {
+            resolveAttrColor(android.R.attr.textColorPrimary)
+        }
+        binding.btnReadingFilter.setColorFilter(tintColor)
+    }
+
+    private fun showMoreOptionsMenu(anchor: View) {
+        PopupMenu(this, anchor).apply {
+            if (totalPages > 1) {
+                menu.add(0, MENU_MORE_GOTO, 0, R.string.editor_menu_go_to_page)
+            }
+            if (documentSession != null) {
+                menu.add(0, MENU_MORE_EXPORT, 1, R.string.editor_menu_export_pdf)
+            }
+            menu.add(0, MENU_MORE_GESTURE_SETTINGS, 2, R.string.editor_menu_gesture_settings)
+            menu.add(0, MENU_MORE_GESTURE_GUIDE, 3, R.string.editor_menu_gesture_guide)
+            setOnMenuItemClickListener { item ->
+                when (item.itemId) {
+                    MENU_MORE_GOTO -> {
+                        showGoToPageDialog()
+                        true
+                    }
+                    MENU_MORE_EXPORT -> {
+                        showExportDialog()
+                        true
+                    }
+                    MENU_MORE_GESTURE_SETTINGS -> {
+                        showGestureSettingsDialog()
+                        true
+                    }
+                    MENU_MORE_GESTURE_GUIDE -> {
+                        openGestureGuideDialog()
+                        true
+                    }
+                    else -> false
+                }
+            }
+            show()
+        }
+    }
+
+    private fun setFullscreen(enabled: Boolean) {
+        isFullscreen = enabled
+        fullscreenBackCallback.isEnabled = enabled
+
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (enabled) {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+            binding.editorRoot.setPadding(0, 0, 0, 0)
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            binding.editorRoot.setPadding(
+                lastSystemBarsInsets.left,
+                lastSystemBarsInsets.top,
+                lastSystemBarsInsets.right,
+                lastSystemBarsInsets.bottom
+            )
+        }
+        applyEditorChromeVisibility()
+    }
+
+    private fun applyEditorChromeVisibility() {
+        val hasDoc = documentSession != null
+        if (!hasDoc) {
+            binding.topBar.visibility = View.VISIBLE
+            binding.btnExitFullscreen.visibility = View.GONE
+            binding.cardModeIndicator.visibility = View.GONE
+            binding.favoritePensBar.visibility = View.GONE
+            binding.bottomControls.visibility = View.GONE
+            binding.fastPageScrubber.visibility = View.GONE
+            return
+        }
+
+        val chromeVis = if (isFullscreen) View.GONE else View.VISIBLE
+        binding.topBar.visibility = chromeVis
+        binding.favoritePensBar.visibility = chromeVis
+        binding.bottomControls.visibility = chromeVis
+        binding.btnExitFullscreen.visibility = if (isFullscreen) View.VISIBLE else View.GONE
+        binding.fastPageScrubber.visibility = if (totalPages > 1) View.VISIBLE else View.GONE
+        binding.cardModeIndicator.visibility = if (isFullscreen && !showingTransientNotice &&
+            lastModeAction == GestureAction.IDLE
+        ) {
+            View.GONE
+        } else {
+            View.VISIBLE
+        }
+    }
+
+    private fun resolveAttrColor(attrRes: Int): Int {
+        val typedValue = TypedValue()
+        return if (theme.resolveAttribute(attrRes, typedValue, true)) {
+            if (typedValue.resourceId != 0) {
+                getColor(typedValue.resourceId)
+            } else {
+                typedValue.data
+            }
+        } else {
+            0xFF0F172A.toInt()
+        }
     }
 
     private fun showGoToPageDialog() {
@@ -1124,6 +1365,15 @@ class EditorActivity : AppCompatActivity() {
         private const val KEY_ERASER_MODE = "active_eraser_mode"
         private const val KEY_ERASER_RADIUS_PT = "eraser_radius_pt"
         private const val KEY_PEN_BAR_COLLAPSED = "pen_bar_collapsed"
+        private const val KEY_READING_FILTER = "reading_filter_mode"
+        private const val KEY_WIDTH_LOCK = "fit_to_width_locked"
+        private const val MENU_MORE_GOTO = 1
+        private const val MENU_MORE_EXPORT = 2
+        private const val MENU_MORE_GESTURE_SETTINGS = 3
+        private const val MENU_MORE_GESTURE_GUIDE = 4
+        private const val MENU_FILTER_NORMAL = 10
+        private const val MENU_FILTER_NIGHT = 11
+        private const val MENU_FILTER_SEPIA = 12
         private const val UNDO_NOTICE_DURATION_MS = 750L
         private const val SHAPE_NOTICE_DURATION_MS = 900L
         private const val AUTO_SAVE_DEBOUNCE_MS = 250L
