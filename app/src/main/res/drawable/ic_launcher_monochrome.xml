@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Document outline + dog-ear silhouette -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M33.5,24 L57,24 L69,36 L69,73.5 C69,76 67,78 64.5,78 L33.5,78 C31,78 29,76 29,73.5 L29,28.5 C29,26 31,24 33.5,24 Z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.2" />
+
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M57,24 L57,33 C57,34.7 58.3,36 60,36 L69,36"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.8" />
+
+    <path
+        android:pathData="M35.5,38 L52,38 M35.5,46 L61,46"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.6" />
+
+    <!-- Handwritten ink stroke -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M35.5,66.5 C39.5,58.8 43.8,70.2 48.2,63.8 C50.8,60.2 52.6,64.2 54.5,65.5"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.2" />
+
+    <!-- Stylus silhouette -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54.5,65.5 L57.19,58.29 L74.87,40.61 C76.64,38.84 79.50,38.84 81.27,40.61 C83.04,42.38 83.04,45.24 81.27,47.01 L61.71,62.81 Z" />
+</vector>
