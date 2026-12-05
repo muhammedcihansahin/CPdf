@@ -21,4 +21,10 @@
     <color name="cpdf_outline_dark">#334155</color>
     <color name="cpdf_text_primary_dark">#F1F5F9</color>
     <color name="cpdf_text_secondary_dark">#94A3B8</color>
+
+    <color name="cpdf_canvas_backdrop">#E2E8F0</color>
+    <color name="cpdf_page_shadow">#220F172A</color>
+    <color name="cpdf_page_border">#CBD5E1</color>
+    <color name="cpdf_pill_bg">#E60F172A</color>
+    <color name="cpdf_pill_text">#F8FAFC</color>
 </resources>

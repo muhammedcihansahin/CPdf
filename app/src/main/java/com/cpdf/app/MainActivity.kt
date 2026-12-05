@@ -1,16 +1,32 @@
 package com.cpdf.app
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.cpdf.app.databinding.ActivityMainBinding
-import com.google.android.material.snackbar.Snackbar
+import com.cpdf.app.editor.EditorActivity
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
+
+    private val openPdfLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            startActivity(EditorActivity.createIntent(this, uri))
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -25,8 +41,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.tvVersion.text = getString(R.string.app_version_format, BuildConfig.VERSION_NAME)
-        binding.btnOpenPdf.setOnClickListener { view ->
-            Snackbar.make(view, R.string.pdf_engine_coming_next, Snackbar.LENGTH_SHORT).show()
+        binding.btnOpenPdf.setOnClickListener {
+            openPdfLauncher.launch(arrayOf("application/pdf"))
         }
     }
 }
