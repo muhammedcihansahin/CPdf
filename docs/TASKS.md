@@ -17,8 +17,13 @@
 
 ## Görev Listesi
 
-_Henüz görev oluşturulmadı. Bu proje boş default şablondur; yeni proje kopyalandığında görevler burada indekslenecektir._
+Aşağıdaki 6 dikey görev paketi, `CPdf` uygulamasını yüksek performanslı büyük PDF çizim, özel jest, kalem/silgi/şekil, anlık sidecar kayıt, dışa aktarma ve klasörlü kütüphane özellikleriyle `v1.0` sürümüne ulaştırır.
 
 | ID | Görev | Durum | Bağımlılık | Dosya |
 | :--- | :--- | :---: | :--- | :--- |
-<!-- Örnek: | 01 | Paket adı ve temel kurulum | [ ] | - | [01-temel-kurulum.md](tasks/01-temel-kurulum.md) | -->
+| 01 | Kotlin altyapısı, paket adı (`com.cpdf.app`) ve uygulama iskeleti | `[x]` | `-` | [01-kotlin-ve-proje-altyapisi.md](tasks/01-kotlin-ve-proje-altyapisi.md) |
+| 02 | Yüksek performanslı büyük PDF motoru (`PdfRenderer`, tile rendering, LRU) | `[ ]` | `01` | [02-yuksek-performansli-pdf-motoru.md](tasks/02-yuksek-performansli-pdf-motoru.md) |
+| 03 | Özel jest durum makinesi, 0.8 sn devamlı yazım, S-Pen ve temel mürekkep | `[ ]` | `02` | [03-ozel-jest-ve-stylus-motoru.md](tasks/03-ozel-jest-ve-stylus-motoru.md) |
+| 04 | Kalem çeşitleri, favori çubuğu, çift modlu silgi ve şekil düzeltme | `[ ]` | `03` | [04-kalemler-silgiler-ve-sekil-duzeltme.md](tasks/04-kalemler-silgiler-ve-sekil-duzeltme.md) |
+| 05 | Anlık hafif sidecar vektör kayıt ve gömülü PDF dışa aktarma | `[ ]` | `04` | [05-anlik-sidecar-kayit-ve-pdf-disa-aktarma.md](tasks/05-anlik-sidecar-kayit-ve-pdf-disa-aktarma.md) |
+| 06 | Klasörlü kütüphane, son açılanlar, jest rehberi ve `v1.0` APK çıkışı | `[ ]` | `05` | [06-kutuphane-klasorler-ve-v1-surum.md](tasks/06-kutuphane-klasorler-ve-v1-surum.md) |

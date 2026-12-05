@@ -2,4 +2,23 @@
 <resources>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+
+    <color name="cpdf_primary">#2563EB</color>
+    <color name="cpdf_on_primary">#FFFFFF</color>
+    <color name="cpdf_primary_container">#DBEAFE</color>
+    <color name="cpdf_on_primary_container">#1E3A8A</color>
+
+    <color name="cpdf_surface_light">#F8FAFC</color>
+    <color name="cpdf_card_light">#FFFFFF</color>
+    <color name="cpdf_outline_light">#E2E8F0</color>
+    <color name="cpdf_text_primary_light">#0F172A</color>
+    <color name="cpdf_text_secondary_light">#475569</color>
+
+    <color name="cpdf_primary_dark">#60A5FA</color>
+    <color name="cpdf_on_primary_dark">#0F172A</color>
+    <color name="cpdf_surface_dark">#0F172A</color>
+    <color name="cpdf_card_dark">#1E293B</color>
+    <color name="cpdf_outline_dark">#334155</color>
+    <color name="cpdf_text_primary_dark">#F1F5F9</color>
+    <color name="cpdf_text_secondary_dark">#94A3B8</color>
 </resources>

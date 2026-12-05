@@ -1,9 +1,15 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- Base application theme. -->
-    <style name="Base.Theme.DefaultAndroidApplication" parent="Theme.Material3.DayNight.NoActionBar">
-        <!-- Customize your light theme here. -->
-        <!-- <item name="colorPrimary">@color/my_light_primary</item> -->
+    <style name="Base.Theme.CPdf" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/cpdf_primary</item>
+        <item name="colorOnPrimary">@color/cpdf_on_primary</item>
+        <item name="colorPrimaryContainer">@color/cpdf_primary_container</item>
+        <item name="colorOnPrimaryContainer">@color/cpdf_on_primary_container</item>
+        <item name="android:windowBackground">@color/cpdf_surface_light</item>
+        <item name="colorSurface">@color/cpdf_card_light</item>
+        <item name="colorOutlineVariant">@color/cpdf_outline_light</item>
+        <item name="android:textColorPrimary">@color/cpdf_text_primary_light</item>
+        <item name="android:textColorSecondary">@color/cpdf_text_secondary_light</item>
     </style>
 
-    <style name="Theme.DefaultAndroidApplication" parent="Base.Theme.DefaultAndroidApplication" />
+    <style name="Theme.CPdf" parent="Base.Theme.CPdf" />
 </resources>

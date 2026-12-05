@@ -22,6 +22,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Default Android(Application"
+rootProject.name = "CPdf"
 include(":app")
  

@@ -1,7 +1,11 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- Base application theme. -->
-    <style name="Base.Theme.DefaultAndroidApplication" parent="Theme.Material3.DayNight.NoActionBar">
-        <!-- Customize your dark theme here. -->
-        <!-- <item name="colorPrimary">@color/my_dark_primary</item> -->
+    <style name="Base.Theme.CPdf" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/cpdf_primary_dark</item>
+        <item name="colorOnPrimary">@color/cpdf_on_primary_dark</item>
+        <item name="android:windowBackground">@color/cpdf_surface_dark</item>
+        <item name="colorSurface">@color/cpdf_card_dark</item>
+        <item name="colorOutlineVariant">@color/cpdf_outline_dark</item>
+        <item name="android:textColorPrimary">@color/cpdf_text_primary_dark</item>
+        <item name="android:textColorSecondary">@color/cpdf_text_secondary_dark</item>
     </style>
 </resources>

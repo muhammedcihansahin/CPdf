@@ -1,3 +1,13 @@
 <resources>
-    <string name="app_name">Default Android Application</string>
+    <string name="app_name">CPdf</string>
+    <string name="home_subtitle">Büyük PDF dosyaları için akıcı çizim ve özel jest motoru</string>
+    <string name="open_pdf_button">Cihazdan PDF Aç</string>
+    <string name="gesture_guide_title">Özel Jest ve Kalem Kuralları</string>
+    <string name="gesture_rule_scroll">• Tek parmak sürükle: Sayfayı kaydır / gezin</string>
+    <string name="gesture_rule_draw">• Çift tıkla + tut + sürükle: Seçili kalemle çiz (bırakınca 0.8 sn yazıma devam)</string>
+    <string name="gesture_rule_erase">• Üçlü tıkla + tut + sürükle: Silgiyi etkinleştirip sil</string>
+    <string name="gesture_rule_undo_redo">• 2 parmak dokun: Geri Al  |  3 parmak dokun: İleri Al</string>
+    <string name="gesture_rule_stylus">• S-Pen / Stylus: Tek dokunuşla doğrudan yazar; parmak kaydırmaya devam eder</string>
+    <string name="app_version_format">CPdf v%1$s</string>
+    <string name="pdf_engine_coming_next">Yüksek performanslı PDF motoru Görev 02 ile bağlanacak.</string>
 </resources>
