@@ -72,4 +72,25 @@
     <string name="shape_snapped_ellipse">Şekil: Elips</string>
     <string name="shape_snapped_rectangle">Şekil: Dikdörtgen</string>
     <string name="shape_snapped_triangle">Şekil: Üçgen</string>
+
+    <string name="editor_export_pdf_cd">PDF olarak dışa aktar</string>
+    <string name="save_status_ready">Hazır</string>
+    <string name="save_status_saving">Kaydediliyor…</string>
+    <string name="save_status_saved">Kaydedildi</string>
+    <string name="save_status_error">Kayıt hatası</string>
+
+    <string name="export_dialog_title">PDF Olarak Dışa Aktar</string>
+    <string name="export_range_all">Tüm belge (1 – %1$d)</string>
+    <string name="export_range_current">Yalnızca bu sayfa (Sayfa %1$d)</string>
+    <string name="export_range_custom">Özel sayfa aralığı</string>
+    <string name="export_range_start_hint">Başlangıç</string>
+    <string name="export_range_end_hint">Bitiş</string>
+    <string name="export_confirm_button">Hedef Seç ve Dışa Aktar</string>
+    <string name="export_invalid_range">Lütfen 1 ile %1$d arasında geçerli bir sayfa aralığı girin.</string>
+    <string name="export_progress_title">PDF Dışa Aktarılıyor</string>
+    <string name="export_progress_preparing">Sayfalar hazırlanıyor…</string>
+    <string name="export_progress_page_format">Sayfa %1$d / %2$d işleniyor…</string>
+    <string name="export_success_format">PDF dışa aktarıldı (%1$d sayfa).</string>
+    <string name="export_cancelled">Dışa aktarma iptal edildi.</string>
+    <string name="export_failed">PDF dışa aktarılırken hata oluştu.</string>
 </resources>

@@ -4,14 +4,18 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.text.InputType
 import android.view.View
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -19,8 +23,11 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import com.cpdf.app.R
 import com.cpdf.app.databinding.ActivityEditorBinding
+import com.cpdf.app.export.ExportPageRange
+import com.cpdf.app.export.PdfVectorExporter
 import com.cpdf.app.ink.DocumentInkStore
 import com.cpdf.app.ink.InkCommandStack
+import com.cpdf.app.ink.InkStroke
 import com.cpdf.app.ink.PenPreset
 import com.cpdf.app.ink.PenPresets
 import com.cpdf.app.ink.ShapeType
@@ -30,13 +37,23 @@ import com.cpdf.app.model.GestureConfig
 import com.cpdf.app.pdf.PdfDocumentSession
 import com.cpdf.app.pdf.PdfRenderCoordinator
 import com.cpdf.app.pdf.PdfTileCache
+import com.cpdf.app.storage.InkSidecarRepository
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.slider.LabelFormatter
 import com.google.android.material.slider.Slider
+import java.io.File
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -57,6 +74,16 @@ class EditorActivity : AppCompatActivity() {
     private var activeEraserMode: EraserMode = EraserMode.STROKE
     private var eraserRadiusPt: Float = PdfCanvasView.DEFAULT_ERASER_RADIUS_PT
 
+    private val sidecarRepository by lazy {
+        InkSidecarRepository(File(filesDir, InkSidecarRepository.SIDECAR_DIR_NAME))
+    }
+    private var currentDocumentKey: String? = null
+    private val savedPagesOnDisk = HashSet<Int>()
+    private val loadedOrLoadingPages = HashSet<Int>()
+    private var autoSaveJob: Job? = null
+    private var exportJob: Job? = null
+    private var pendingExportRange: ExportPageRange? = null
+
     private var totalPages = 0
     private var currentPageIndex = 0
     private var syncingSlider = false
@@ -69,6 +96,16 @@ class EditorActivity : AppCompatActivity() {
     private val restoreModeRunnable = Runnable {
         showingTransientNotice = false
         renderModePill(lastModeAction, lastModeIsStylus, lastModeGraceRemainingMs)
+    }
+
+    private val createExportDocumentLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { destinationUri ->
+        val range = pendingExportRange
+        pendingExportRange = null
+        if (destinationUri != null && range != null) {
+            startPdfExport(destinationUri, range)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -104,6 +141,11 @@ class EditorActivity : AppCompatActivity() {
         openPdfAsync(pdfUri)
     }
 
+    override fun onPause() {
+        flushDirtyPagesOnPause()
+        super.onPause()
+    }
+
     private fun setupUiCallbacks() {
         binding.btnBack.setOnClickListener { finish() }
         binding.btnErrorClose.setOnClickListener { finish() }
@@ -112,6 +154,7 @@ class EditorActivity : AppCompatActivity() {
         }
         binding.btnPageJump.setOnClickListener { showGoToPageDialog() }
         binding.cardPageIndicator.setOnClickListener { showGoToPageDialog() }
+        binding.btnExportPdf.setOnClickListener { showExportDialog() }
         binding.btnGestureSettings.setOnClickListener { showGestureSettingsDialog() }
         binding.cardModeIndicator.setOnClickListener { showGestureSettingsDialog() }
 
@@ -215,6 +258,17 @@ class EditorActivity : AppCompatActivity() {
                     textRes = R.color.cpdf_mode_stylus_text,
                     durationMs = SHAPE_NOTICE_DURATION_MS
                 )
+            }
+
+            override fun onVisiblePagesChanged(visibleRange: IntRange) {
+                ensurePagesLoadedAround(visibleRange)
+            }
+
+            override fun onInkModified(pageIndex: Int) {
+                if (pageIndex in savedPagesOnDisk && pageIndex !in loadedOrLoadingPages) {
+                    ensurePagesLoadedAround(pageIndex..pageIndex)
+                }
+                scheduleAutoSave()
             }
         }
 
@@ -390,11 +444,18 @@ class EditorActivity : AppCompatActivity() {
             }
         )
 
+        val docKey = InkSidecarRepository.computeDocumentKey(session.uri.toString())
+
         documentSession = session
         tileCache = cache
         renderCoordinator = coordinator
+        currentDocumentKey = docKey
         inkStore = DocumentInkStore()
         commandStack = InkCommandStack()
+        savedPagesOnDisk.clear()
+        loadedOrLoadingPages.clear()
+        autoSaveJob?.cancel()
+
         totalPages = session.pageCount
         currentPageIndex = 0
         lastModeAction = GestureAction.IDLE
@@ -402,6 +463,9 @@ class EditorActivity : AppCompatActivity() {
         lastModeGraceRemainingMs = 0L
 
         binding.tvDocTitle.text = session.displayName
+        binding.tvSaveStatus.text = getString(R.string.save_status_ready)
+        binding.tvSaveStatus.visibility = View.VISIBLE
+        binding.btnExportPdf.visibility = View.VISIBLE
         binding.loadingContainer.visibility = View.GONE
         binding.errorContainer.visibility = View.GONE
         binding.pdfCanvasView.visibility = View.VISIBLE
@@ -423,11 +487,320 @@ class EditorActivity : AppCompatActivity() {
 
         binding.pdfCanvasView.setInkState(inkStore, commandStack)
         binding.pdfCanvasView.attachDocument(session, cache, coordinator)
+
+        lifecycleScope.launch {
+            val diskPages = withContext(Dispatchers.IO) {
+                sidecarRepository.listSavedPageIndices(docKey)
+            }
+            if (isFinishing || isDestroyed || currentDocumentKey != docKey) return@launch
+            savedPagesOnDisk.clear()
+            savedPagesOnDisk.addAll(diskPages)
+            if (diskPages.isNotEmpty() && inkStore.getDirtyPageIndices().isEmpty()) {
+                binding.tvSaveStatus.text = getString(R.string.save_status_saved)
+            }
+            val initialEnd = min(1, (totalPages - 1).coerceAtLeast(0))
+            ensurePagesLoadedAround(0..initialEnd)
+            val currentIdx = binding.pdfCanvasView.getCurrentPageIndex()
+            if (currentIdx >= 0) {
+                ensurePagesLoadedAround(currentIdx..currentIdx)
+            }
+        }
+    }
+
+    private fun ensurePagesLoadedAround(visibleRange: IntRange) {
+        val docKey = currentDocumentKey ?: return
+        if (visibleRange.isEmpty() || totalPages <= 0) return
+
+        val start = (visibleRange.first - 1).coerceAtLeast(0)
+        val end = (visibleRange.last + 1).coerceAtMost(totalPages - 1)
+        val toLoad = ArrayList<Int>(4)
+        for (p in start..end) {
+            if (p in savedPagesOnDisk && p !in loadedOrLoadingPages) {
+                loadedOrLoadingPages.add(p)
+                toLoad.add(p)
+            }
+        }
+        if (toLoad.isEmpty()) return
+
+        lifecycleScope.launch {
+            val loadedMap = withContext(Dispatchers.IO) {
+                val map = HashMap<Int, List<InkStroke>>(toLoad.size)
+                for (p in toLoad) {
+                    val strokes = sidecarRepository.loadPage(docKey, p)
+                    if (strokes.isNotEmpty()) {
+                        map[p] = strokes
+                    }
+                }
+                map
+            }
+            if (isFinishing || isDestroyed || currentDocumentKey != docKey) return@launch
+
+            var maxStrokeId = 0L
+            for ((pageIdx, strokes) in loadedMap) {
+                inkStore.getOrCreatePage(pageIdx).loadPersistedStrokes(strokes)
+                for (i in strokes.indices) {
+                    if (strokes[i].id > maxStrokeId) {
+                        maxStrokeId = strokes[i].id
+                    }
+                }
+                binding.pdfCanvasView.notifySidecarPageLoaded(pageIdx)
+            }
+            if (maxStrokeId > 0L) {
+                inkStore.ensureStrokeIdFloor(maxStrokeId + 1L)
+            }
+        }
+    }
+
+    private fun scheduleAutoSave() {
+        if (currentDocumentKey == null) return
+        binding.tvSaveStatus.text = getString(R.string.save_status_saving)
+        autoSaveJob?.cancel()
+        autoSaveJob = lifecycleScope.launch {
+            delay(AUTO_SAVE_DEBOUNCE_MS)
+            flushDirtyPagesInternal()
+        }
+    }
+
+    private suspend fun flushDirtyPagesInternal() {
+        val docKey = currentDocumentKey ?: return
+        val tasks = sidecarRepository.snapshotDirtyTasks(inkStore)
+        if (tasks.isEmpty()) {
+            if (!isFinishing && !isDestroyed && currentDocumentKey == docKey) {
+                binding.tvSaveStatus.text = getString(R.string.save_status_saved)
+            }
+            return
+        }
+
+        val (result, savedRevisions) = withContext(Dispatchers.IO) {
+            sidecarRepository.persistTasks(docKey, tasks)
+        }
+
+        if (currentDocumentKey != docKey) return
+        for ((pageIdx, rev) in savedRevisions) {
+            inkStore.getPageOrNull(pageIdx)?.markSaved(rev)
+        }
+        savedPagesOnDisk.addAll(result.savedPages)
+        savedPagesOnDisk.removeAll(result.deletedPages)
+
+        if (!isFinishing && !isDestroyed) {
+            binding.tvSaveStatus.text = getString(
+                if (result.hasFailures) R.string.save_status_error else R.string.save_status_saved
+            )
+        }
+    }
+
+    private fun flushDirtyPagesOnPause() {
+        autoSaveJob?.cancel()
+        val docKey = currentDocumentKey ?: return
+        val tasks = sidecarRepository.snapshotDirtyTasks(inkStore)
+        if (tasks.isEmpty()) return
+
+        val repo = sidecarRepository
+        lifecycleScope.launch(NonCancellable) {
+            val (result, savedRevisions) = withContext(Dispatchers.IO) {
+                repo.persistTasks(docKey, tasks)
+            }
+            if (!isDestroyed && currentDocumentKey == docKey) {
+                for ((pageIdx, rev) in savedRevisions) {
+                    inkStore.getPageOrNull(pageIdx)?.markSaved(rev)
+                }
+                savedPagesOnDisk.addAll(result.savedPages)
+                savedPagesOnDisk.removeAll(result.deletedPages)
+                binding.tvSaveStatus.text = getString(
+                    if (result.hasFailures) R.string.save_status_error else R.string.save_status_saved
+                )
+            }
+        }
+    }
+
+    private fun showExportDialog() {
+        val session = documentSession ?: return
+        if (totalPages <= 0) return
+
+        val dp = resources.displayMetrics.density
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val padH = (24 * dp).roundToInt()
+            val padV = (12 * dp).roundToInt()
+            setPadding(padH, padV, padH, (4 * dp).roundToInt())
+        }
+
+        val radioGroup = RadioGroup(this)
+        val rbAll = RadioButton(this).apply {
+            id = View.generateViewId()
+            text = getString(R.string.export_range_all, totalPages)
+        }
+        val rbCurrent = RadioButton(this).apply {
+            id = View.generateViewId()
+            text = getString(R.string.export_range_current, currentPageIndex + 1)
+        }
+        val rbCustom = RadioButton(this).apply {
+            id = View.generateViewId()
+            text = getString(R.string.export_range_custom)
+        }
+        radioGroup.addView(rbAll)
+        if (totalPages > 1) {
+            radioGroup.addView(rbCurrent)
+            radioGroup.addView(rbCustom)
+        }
+        radioGroup.check(rbAll.id)
+        container.addView(radioGroup)
+
+        val customRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            visibility = View.GONE
+            setPadding(0, (8 * dp).roundToInt(), 0, 0)
+        }
+        val etStart = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            hint = getString(R.string.export_range_start_hint)
+            setText("1")
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val etEnd = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            hint = getString(R.string.export_range_end_hint)
+            setText(totalPages.toString())
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = (12 * dp).roundToInt()
+            }
+        }
+        customRow.addView(etStart)
+        customRow.addView(etEnd)
+        container.addView(customRow)
+
+        radioGroup.setOnCheckedChangeListener { _, checkedId ->
+            customRow.visibility = if (checkedId == rbCustom.id) View.VISIBLE else View.GONE
+        }
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.export_dialog_title)
+            .setView(container)
+            .setPositiveButton(R.string.export_confirm_button) { _, _ ->
+                val range = when (radioGroup.checkedRadioButtonId) {
+                    rbCurrent.id -> ExportPageRange.create(
+                        currentPageIndex + 1,
+                        currentPageIndex + 1,
+                        totalPages
+                    )
+                    rbCustom.id -> {
+                        val s = etStart.text?.toString()?.trim()?.toIntOrNull() ?: -1
+                        val e = etEnd.text?.toString()?.trim()?.toIntOrNull() ?: -1
+                        ExportPageRange.create(s, e, totalPages)
+                    }
+                    else -> ExportPageRange.create(1, totalPages, totalPages)
+                }
+
+                if (range == null) {
+                    Toast.makeText(
+                        this,
+                        getString(R.string.export_invalid_range, totalPages),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    pendingExportRange = range
+                    val suggestedName = PdfVectorExporter.buildSuggestedFileName(session.displayName)
+                    createExportDocumentLauncher.launch(suggestedName)
+                }
+            }
+            .setNegativeButton(R.string.editor_cancel, null)
+            .show()
+    }
+
+    private fun startPdfExport(destinationUri: Uri, range: ExportPageRange) {
+        val session = documentSession ?: return
+        val docKey = currentDocumentKey ?: return
+
+        val inMemoryPages = HashMap<Int, List<InkStroke>>()
+        for (pageIdx in inkStore.getAllocatedPageIndices()) {
+            val layer = inkStore.getPageOrNull(pageIdx) ?: continue
+            inMemoryPages[pageIdx] = ArrayList(layer.getStrokes())
+        }
+
+        val dp = resources.displayMetrics.density
+        val padH = (24 * dp).roundToInt()
+        val padV = (16 * dp).roundToInt()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padH, padV, padH, (8 * dp).roundToInt())
+        }
+        val statusText = TextView(this).apply {
+            text = getString(R.string.export_progress_preparing)
+            textSize = 14f
+        }
+        val progressBar = LinearProgressIndicator(this).apply {
+            isIndeterminate = false
+            max = range.pageCount
+            progress = 0
+            setPadding(0, (14 * dp).roundToInt(), 0, 0)
+        }
+        container.addView(statusText)
+        container.addView(progressBar)
+
+        val progressDialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.export_progress_title)
+            .setView(container)
+            .setCancelable(false)
+            .setNegativeButton(R.string.editor_cancel) { _, _ ->
+                exportJob?.cancel()
+            }
+            .show()
+
+        exportJob?.cancel()
+        exportJob = lifecycleScope.launch {
+            try {
+                flushDirtyPagesInternal()
+                val result = PdfVectorExporter.exportToUri(
+                    context = applicationContext,
+                    session = session,
+                    documentKey = docKey,
+                    inMemoryPages = inMemoryPages,
+                    sidecarRepo = sidecarRepository,
+                    destinationUri = destinationUri,
+                    pageRange = range,
+                    onProgress = { completed, total ->
+                        progressBar.progress = completed
+                        statusText.text = getString(
+                            R.string.export_progress_page_format,
+                            completed,
+                            total
+                        )
+                    }
+                )
+                progressDialog.dismiss()
+                Toast.makeText(
+                    this@EditorActivity,
+                    getString(R.string.export_success_format, result.exportedPages),
+                    Toast.LENGTH_LONG
+                ).show()
+            } catch (_: CancellationException) {
+                progressDialog.dismiss()
+                withContext(NonCancellable + Dispatchers.IO) {
+                    runCatching {
+                        DocumentsContract.deleteDocument(contentResolver, destinationUri)
+                    }
+                }
+                Toast.makeText(
+                    this@EditorActivity,
+                    R.string.export_cancelled,
+                    Toast.LENGTH_SHORT
+                ).show()
+            } catch (_: Throwable) {
+                progressDialog.dismiss()
+                Toast.makeText(
+                    this@EditorActivity,
+                    R.string.export_failed,
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
     }
 
     private fun showLoading() {
         binding.loadingContainer.visibility = View.VISIBLE
         binding.errorContainer.visibility = View.GONE
+        binding.tvSaveStatus.visibility = View.GONE
+        binding.btnExportPdf.visibility = View.GONE
         binding.cardModeIndicator.visibility = View.GONE
         binding.favoritePensBar.visibility = View.GONE
         binding.bottomControls.visibility = View.GONE
@@ -436,6 +809,8 @@ class EditorActivity : AppCompatActivity() {
     private fun showError(message: String) {
         binding.loadingContainer.visibility = View.GONE
         binding.pdfCanvasView.visibility = View.GONE
+        binding.tvSaveStatus.visibility = View.GONE
+        binding.btnExportPdf.visibility = View.GONE
         binding.cardModeIndicator.visibility = View.GONE
         binding.favoritePensBar.visibility = View.GONE
         binding.bottomControls.visibility = View.GONE
@@ -608,6 +983,23 @@ class EditorActivity : AppCompatActivity() {
     private fun releaseDocumentResources() {
         binding.tvModeIndicator.removeCallbacks(restoreModeRunnable)
         showingTransientNotice = false
+        autoSaveJob?.cancel()
+        exportJob?.cancel()
+
+        val docKey = currentDocumentKey
+        if (docKey != null) {
+            val dirtyTasks = sidecarRepository.snapshotDirtyTasks(inkStore)
+            if (dirtyTasks.isNotEmpty()) {
+                val repo = sidecarRepository
+                flushScope.launch {
+                    repo.persistTasks(docKey, dirtyTasks)
+                }
+            }
+        }
+        currentDocumentKey = null
+        savedPagesOnDisk.clear()
+        loadedOrLoadingPages.clear()
+
         renderCoordinator?.close()
         renderCoordinator = null
         tileCache?.clear()
@@ -642,6 +1034,9 @@ class EditorActivity : AppCompatActivity() {
         private const val KEY_PEN_BAR_COLLAPSED = "pen_bar_collapsed"
         private const val UNDO_NOTICE_DURATION_MS = 750L
         private const val SHAPE_NOTICE_DURATION_MS = 900L
+        private const val AUTO_SAVE_DEBOUNCE_MS = 250L
+
+        private val flushScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         fun createIntent(context: Context, pdfUri: Uri): Intent {
             return Intent(context, EditorActivity::class.java).apply {

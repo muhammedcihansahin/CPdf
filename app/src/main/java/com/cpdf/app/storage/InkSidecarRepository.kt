@@ -1,0 +1,223 @@
+package com.cpdf.app.storage
+
+import com.cpdf.app.ink.DocumentInkStore
+import com.cpdf.app.ink.InkStroke
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+
+data class PageSaveTask(
+    val pageIndex: Int,
+    val revision: Long,
+    val strokes: List<InkStroke>
+)
+
+data class SaveBatchResult(
+    val savedPages: Set<Int>,
+    val deletedPages: Set<Int>,
+    val failedPages: Set<Int>
+) {
+    val hasFailures: Boolean
+        get() = failedPages.isNotEmpty()
+}
+
+class InkSidecarRepository(private val rootDir: File) {
+
+    private val ioLock = Any()
+
+    fun getDocumentDir(documentKey: String): File {
+        return File(rootDir, sanitizeKey(documentKey))
+    }
+
+    fun getPageFile(documentKey: String, pageIndex: Int): File {
+        return File(getDocumentDir(documentKey), "$PAGE_FILE_PREFIX$pageIndex$PAGE_FILE_SUFFIX")
+    }
+
+    fun listSavedPageIndices(documentKey: String): Set<Int> {
+        synchronized(ioLock) {
+            val docDir = getDocumentDir(documentKey)
+            if (!docDir.isDirectory) return emptySet()
+            val files = docDir.listFiles() ?: return emptySet()
+            val indices = HashSet<Int>(files.size)
+            for (file in files) {
+                val idx = parsePageIndex(file.name)
+                if (idx != null) {
+                    indices.add(idx)
+                }
+            }
+            return indices
+        }
+    }
+
+    fun getAnnotatedPageCount(documentKey: String): Int {
+        return listSavedPageIndices(documentKey).size
+    }
+
+    fun loadPage(documentKey: String, pageIndex: Int): List<InkStroke> {
+        synchronized(ioLock) {
+            val file = getPageFile(documentKey, pageIndex)
+            if (!file.isFile) return emptyList()
+            return try {
+                val bytes = file.readBytes()
+                SidecarBinaryCodec.decodePage(bytes, expectedPageIndex = pageIndex)
+            } catch (_: IOException) {
+                emptyList()
+            }
+        }
+    }
+
+    fun savePage(documentKey: String, pageIndex: Int, strokes: List<InkStroke>): Boolean {
+        synchronized(ioLock) {
+            val docDir = getDocumentDir(documentKey)
+            val targetFile = getPageFile(documentKey, pageIndex)
+
+            if (strokes.isEmpty()) {
+                val deleted = if (targetFile.exists()) targetFile.delete() else true
+                cleanupEmptyDocDir(docDir)
+                return deleted
+            }
+
+            if (!docDir.exists() && !docDir.mkdirs()) {
+                return false
+            }
+
+            val encoded = SidecarBinaryCodec.encodePage(pageIndex, strokes)
+            val tmpFile = File(docDir, "${targetFile.name}.tmp")
+            return try {
+                FileOutputStream(tmpFile).use { fos ->
+                    fos.write(encoded)
+                    fos.flush()
+                }
+                if (targetFile.exists() && !targetFile.delete()) {
+                    // Fallback: rename may still overwrite on POSIX, try it before failing
+                    if (!tmpFile.renameTo(targetFile)) {
+                        tmpFile.delete()
+                        return false
+                    }
+                    return true
+                }
+                if (!tmpFile.renameTo(targetFile)) {
+                    tmpFile.delete()
+                    return false
+                }
+                true
+            } catch (_: IOException) {
+                tmpFile.delete()
+                false
+            }
+        }
+    }
+
+    fun snapshotDirtyTasks(store: DocumentInkStore): List<PageSaveTask> {
+        val dirtyIndices = store.getDirtyPageIndices()
+        if (dirtyIndices.isEmpty()) return emptyList()
+        val tasks = ArrayList<PageSaveTask>(dirtyIndices.size)
+        for (pageIndex in dirtyIndices) {
+            val layer = store.getPageOrNull(pageIndex) ?: continue
+            tasks.add(
+                PageSaveTask(
+                    pageIndex = pageIndex,
+                    revision = layer.revision,
+                    strokes = ArrayList(layer.getStrokes())
+                )
+            )
+        }
+        return tasks
+    }
+
+    fun persistTasks(
+        documentKey: String,
+        tasks: List<PageSaveTask>
+    ): Pair<SaveBatchResult, Map<Int, Long>> {
+        if (tasks.isEmpty()) {
+            return SaveBatchResult(emptySet(), emptySet(), emptySet()) to emptyMap()
+        }
+        val saved = LinkedHashSet<Int>()
+        val deleted = LinkedHashSet<Int>()
+        val failed = LinkedHashSet<Int>()
+        val savedRevisions = HashMap<Int, Long>(tasks.size)
+
+        for (task in tasks) {
+            val ok = savePage(documentKey, task.pageIndex, task.strokes)
+            if (ok) {
+                savedRevisions[task.pageIndex] = task.revision
+                if (task.strokes.isEmpty()) {
+                    deleted.add(task.pageIndex)
+                } else {
+                    saved.add(task.pageIndex)
+                }
+            } else {
+                failed.add(task.pageIndex)
+            }
+        }
+
+        return SaveBatchResult(saved, deleted, failed) to savedRevisions
+    }
+
+    fun saveDirtyPages(documentKey: String, store: DocumentInkStore): SaveBatchResult {
+        val tasks = snapshotDirtyTasks(store)
+        val (result, savedRevisions) = persistTasks(documentKey, tasks)
+        for ((pageIndex, rev) in savedRevisions) {
+            store.getPageOrNull(pageIndex)?.markSaved(rev)
+        }
+        return result
+    }
+
+    fun deleteDocumentSidecars(documentKey: String) {
+        synchronized(ioLock) {
+            val docDir = getDocumentDir(documentKey)
+            if (docDir.exists()) {
+                docDir.deleteRecursively()
+            }
+        }
+    }
+
+    private fun cleanupEmptyDocDir(docDir: File) {
+        if (!docDir.isDirectory) return
+        val remaining = docDir.listFiles()
+        if (remaining != null && remaining.isEmpty()) {
+            docDir.delete()
+        }
+    }
+
+    private fun parsePageIndex(fileName: String): Int? {
+        if (!fileName.startsWith(PAGE_FILE_PREFIX) || !fileName.endsWith(PAGE_FILE_SUFFIX)) {
+            return null
+        }
+        val numPart = fileName.substring(
+            PAGE_FILE_PREFIX.length,
+            fileName.length - PAGE_FILE_SUFFIX.length
+        )
+        return numPart.toIntOrNull()?.takeIf { it >= 0 }
+    }
+
+    private fun sanitizeKey(key: String): String {
+        val cleaned = key.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        return cleaned.ifBlank { "default" }
+    }
+
+    companion object {
+        const val SIDECAR_DIR_NAME = "sidecars"
+        private const val PAGE_FILE_PREFIX = "page_"
+        private const val PAGE_FILE_SUFFIX = ".cpink"
+
+        fun computeDocumentKey(uriString: String): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(uriString.toByteArray(StandardCharsets.UTF_8))
+            val hex = StringBuilder(32)
+            for (i in 0 until 16) {
+                val b = digest[i].toInt() and 0xFF
+                hex.append(HEX_CHARS[b ushr 4])
+                hex.append(HEX_CHARS[b and 0x0F])
+            }
+            return hex.toString()
+        }
+
+        private val HEX_CHARS = charArrayOf(
+            '0', '1', '2', '3', '4', '5', '6', '7',
+            '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'
+        )
+    }
+}

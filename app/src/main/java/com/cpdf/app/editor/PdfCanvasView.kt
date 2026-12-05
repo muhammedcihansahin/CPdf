@@ -63,6 +63,8 @@ class PdfCanvasView @JvmOverloads constructor(
         fun onInteractionModeChanged(action: GestureAction, isStylus: Boolean, graceRemainingMs: Long)
         fun onUndoRedoApplied(isUndo: Boolean, applied: Boolean)
         fun onShapeSnapped(shapeType: ShapeType) {}
+        fun onVisiblePagesChanged(visibleRange: IntRange) {}
+        fun onInkModified(pageIndex: Int) {}
     }
 
     var viewportListener: ViewportListener? = null
@@ -104,6 +106,8 @@ class PdfCanvasView @JvmOverloads constructor(
     private var lastReportedPage = -1
     private var lastReportedPageCount = -1
     private var lastReportedZoom = -1
+    private var lastReportedVisibleFirst = -1
+    private var lastReportedVisibleLast = -1
     private var lastInkPageIndex = -1
 
     private var currentGestureAction = GestureAction.IDLE
@@ -283,6 +287,7 @@ class PdfCanvasView @JvmOverloads constructor(
             shapeSnappedForCurrentStroke = false
             activeStrokeBuffer.clear()
             invalidate()
+            interactionListener?.onInkModified(committed.pageIndex)
         }
 
         override fun onDrawCancel() {
@@ -321,6 +326,7 @@ class PdfCanvasView @JvmOverloads constructor(
             if (isErasing) {
                 eraseSegmentOnCanvas(prevEraseScreenX, prevEraseScreenY, x, y)
             }
+            val modifiedPages = ArrayList<Int>(eraseBeforeSnapshots.size)
             for ((pageIndex, beforeList) in eraseBeforeSnapshots) {
                 val afterList = ArrayList(inkStore.getOrCreatePage(pageIndex).getStrokes())
                 if (beforeList != afterList) {
@@ -332,11 +338,15 @@ class PdfCanvasView @JvmOverloads constructor(
                         )
                     )
                     lastInkPageIndex = pageIndex
+                    modifiedPages.add(pageIndex)
                 }
             }
             eraseBeforeSnapshots.clear()
             isErasing = false
             invalidate()
+            for (i in modifiedPages.indices) {
+                interactionListener?.onInkModified(modifiedPages[i])
+            }
         }
 
         override fun onPinchStart(focusX: Float, focusY: Float) {
@@ -386,6 +396,8 @@ class PdfCanvasView @JvmOverloads constructor(
         this.scrollXPos = 0f
         this.scrollYPos = -verticalPaddingPx
         this.lastInkPageIndex = -1
+        this.lastReportedVisibleFirst = -1
+        this.lastReportedVisibleLast = -1
         this.isErasing = false
         this.shapeSnappedForCurrentStroke = false
         removeCallbacks(shapeHoldRunnable)
@@ -414,12 +426,22 @@ class PdfCanvasView @JvmOverloads constructor(
         inkStore = store
         commandStack = stack
         lastInkPageIndex = -1
+        lastReportedVisibleFirst = -1
+        lastReportedVisibleLast = -1
         shapeSnappedForCurrentStroke = false
         removeCallbacks(shapeHoldRunnable)
         activeStrokeBuffer.clear()
         eraseBeforeSnapshots.clear()
         penRenderer.clearCache()
         invalidate()
+    }
+
+    fun notifySidecarPageLoaded(pageIndex: Int) {
+        if (pageIndex in lastReportedVisibleFirst..lastReportedVisibleLast ||
+            lastReportedVisibleFirst < 0
+        ) {
+            invalidate()
+        }
     }
 
     fun undo(): Boolean {
@@ -430,6 +452,7 @@ class PdfCanvasView @JvmOverloads constructor(
             lastInkPageIndex = pageIndex
             penRenderer.clearCache()
             invalidate()
+            interactionListener?.onInkModified(pageIndex)
         }
         return applied
     }
@@ -442,6 +465,7 @@ class PdfCanvasView @JvmOverloads constructor(
             lastInkPageIndex = pageIndex
             penRenderer.clearCache()
             invalidate()
+            interactionListener?.onInkModified(pageIndex)
         }
         return applied
     }
@@ -935,19 +959,34 @@ class PdfCanvasView @JvmOverloads constructor(
     }
 
     private fun notifyViewportChanged(force: Boolean = false) {
-        val listener = viewportListener ?: return
         val pageCount = layout.pageCount
         val currentPage = getCurrentPageIndex().coerceAtLeast(0)
         val zoomPercent = getZoomPercent()
-        if (force ||
-            currentPage != lastReportedPage ||
-            pageCount != lastReportedPageCount ||
-            zoomPercent != lastReportedZoom
+        val listener = viewportListener
+        if (listener != null && (force ||
+                currentPage != lastReportedPage ||
+                pageCount != lastReportedPageCount ||
+                zoomPercent != lastReportedZoom)
         ) {
             lastReportedPage = currentPage
             lastReportedPageCount = pageCount
             lastReportedZoom = zoomPercent
             listener.onViewportChanged(currentPage, pageCount, zoomPercent)
+        }
+
+        if (width > 0 && height > 0 && pageCount > 0) {
+            val visTopPt = screenToDocumentY(0f)
+            val visBottomPt = screenToDocumentY(height.toFloat())
+            val visiblePages = PdfViewportMath.findVisiblePageRange(layout, visTopPt, visBottomPt)
+            if (!visiblePages.isEmpty() &&
+                (force ||
+                    visiblePages.first != lastReportedVisibleFirst ||
+                    visiblePages.last != lastReportedVisibleLast)
+            ) {
+                lastReportedVisibleFirst = visiblePages.first
+                lastReportedVisibleLast = visiblePages.last
+                interactionListener?.onVisiblePagesChanged(visiblePages)
+            }
         }
     }
 

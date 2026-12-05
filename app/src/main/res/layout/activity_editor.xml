@@ -29,24 +29,42 @@
             android:src="@android:drawable/ic_menu_revert"
             app:tint="?android:attr/textColorPrimary" />
 
-        <TextView
-            android:id="@+id/tvDocTitle"
+        <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginHorizontal="8dp"
             android:layout_weight="1"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:textAppearance="@style/TextAppearance.Material3.TitleMedium"
-            tools:text="DersNotlari_400Sayfa.pdf" />
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tvDocTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textAppearance="@style/TextAppearance.Material3.TitleMedium"
+                tools:text="DersNotlari_400Sayfa.pdf" />
+
+            <TextView
+                android:id="@+id/tvSaveStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:alpha="0.72"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textSize="11sp"
+                android:visibility="gone"
+                tools:text="Kaydedildi"
+                tools:visibility="visible" />
+        </LinearLayout>
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnZoomReset"
             style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"
             android:layout_height="40dp"
-            android:minWidth="56dp"
-            android:paddingHorizontal="8dp"
+            android:minWidth="52dp"
+            android:paddingHorizontal="6dp"
             android:textSize="13sp"
             tools:text="%100" />
 
@@ -55,15 +73,25 @@
             style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"
             android:layout_height="40dp"
-            android:minWidth="56dp"
-            android:paddingHorizontal="8dp"
+            android:minWidth="48dp"
+            android:paddingHorizontal="6dp"
             android:text="@string/editor_go_to_page_confirm"
             android:textSize="13sp" />
 
         <ImageButton
+            android:id="@+id/btnExportPdf"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/editor_export_pdf_cd"
+            android:padding="7dp"
+            android:src="@drawable/ic_export_pdf"
+            app:tint="?android:attr/textColorPrimary" />
+
+        <ImageButton
             android:id="@+id/btnGestureSettings"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="@string/editor_gesture_settings_cd"
             android:src="@android:drawable/ic_menu_preferences"

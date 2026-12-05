@@ -1,5 +1,7 @@
 package com.cpdf.app.ink
 
+import kotlin.math.min
+
 data class IndexedStroke(
     val index: Int,
     val stroke: InkStroke
@@ -13,7 +15,23 @@ data class ReplaceStrokeResult(
 class PageInkLayer(val pageIndex: Int) {
     private val strokes = ArrayList<InkStroke>()
 
-    var isDirty: Boolean = false
+    var revision: Long = 0L
+        private set
+
+    var savedRevision: Long = 0L
+        private set
+
+    var isDirty: Boolean
+        get() = revision != savedRevision
+        set(value) {
+            if (value) {
+                if (revision == savedRevision) {
+                    revision++
+                }
+            } else {
+                savedRevision = revision
+            }
+        }
 
     val strokeCount: Int
         get() = strokes.size
@@ -22,20 +40,20 @@ class PageInkLayer(val pageIndex: Int) {
 
     fun addStroke(stroke: InkStroke) {
         strokes.add(stroke)
-        isDirty = true
+        revision++
     }
 
     fun addStrokeAt(index: Int, stroke: InkStroke) {
         val clamped = index.coerceIn(0, strokes.size)
         strokes.add(clamped, stroke)
-        isDirty = true
+        revision++
     }
 
     fun removeStrokeById(strokeId: Long): IndexedStroke? {
         for (i in strokes.indices) {
             if (strokes[i].id == strokeId) {
                 val removed = strokes.removeAt(i)
-                isDirty = true
+                revision++
                 return IndexedStroke(i, removed)
             }
         }
@@ -53,7 +71,7 @@ class PageInkLayer(val pageIndex: Int) {
             }
         }
         if (removed.isNotEmpty()) {
-            isDirty = true
+            revision++
             removed.reverse()
         }
         return removed
@@ -69,7 +87,7 @@ class PageInkLayer(val pageIndex: Int) {
             val idx = entry.index.coerceIn(0, strokes.size)
             strokes.add(idx, entry.stroke)
         }
-        isDirty = true
+        revision++
     }
 
     fun replaceStroke(oldStrokeId: Long, replacements: List<InkStroke>): ReplaceStrokeResult? {
@@ -79,7 +97,7 @@ class PageInkLayer(val pageIndex: Int) {
                 for (j in replacements.indices) {
                     strokes.add(i + j, replacements[j])
                 }
-                isDirty = true
+                revision++
                 return ReplaceStrokeResult(
                     original = IndexedStroke(i, old),
                     replacements = replacements
@@ -102,13 +120,44 @@ class PageInkLayer(val pageIndex: Int) {
     fun setStrokes(newStrokes: List<InkStroke>) {
         strokes.clear()
         strokes.addAll(newStrokes)
-        isDirty = true
+        revision++
+    }
+
+    fun markSaved(persistedRevision: Long) {
+        if (persistedRevision > savedRevision) {
+            savedRevision = min(persistedRevision, revision)
+        }
+    }
+
+    fun loadPersistedStrokes(loaded: List<InkStroke>) {
+        if (loaded.isEmpty()) return
+        if (strokes.isEmpty() && revision == 0L) {
+            strokes.addAll(loaded)
+            return
+        }
+        val existingIds = HashSet<Long>(strokes.size)
+        for (i in strokes.indices) {
+            existingIds.add(strokes[i].id)
+        }
+        val toPrepend = ArrayList<InkStroke>(loaded.size)
+        for (i in loaded.indices) {
+            val item = loaded[i]
+            if (item.id !in existingIds) {
+                toPrepend.add(item)
+            }
+        }
+        if (toPrepend.isNotEmpty()) {
+            strokes.addAll(0, toPrepend)
+            if (revision == savedRevision) {
+                revision++
+            }
+        }
     }
 
     fun clear() {
         if (strokes.isNotEmpty()) {
             strokes.clear()
-            isDirty = true
+            revision++
         }
     }
 }
@@ -124,6 +173,22 @@ class DocumentInkStore {
     }
 
     fun getAllocatedPageIndices(): Set<Int> = pages.keys
+
+    fun getDirtyPageIndices(): List<Int> {
+        val dirty = ArrayList<Int>()
+        for ((pageIndex, layer) in pages) {
+            if (layer.isDirty) {
+                dirty.add(pageIndex)
+            }
+        }
+        return dirty
+    }
+
+    fun ensureStrokeIdFloor(minNextId: Long) {
+        if (minNextId > nextId) {
+            nextId = minNextId
+        }
+    }
 
     fun nextStrokeId(): Long = nextId++
 

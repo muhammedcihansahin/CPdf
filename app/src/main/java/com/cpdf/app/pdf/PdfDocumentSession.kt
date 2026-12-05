@@ -32,6 +32,12 @@ class PdfDocumentSession private constructor(
         val actualPageHeightPt: Float
     )
 
+    data class ExportPageRender(
+        val bitmap: Bitmap,
+        val widthPt: Float,
+        val heightPt: Float
+    )
+
     private val renderLock = Any()
 
     @Volatile
@@ -108,6 +114,45 @@ class PdfDocumentSession private constructor(
                         bitmap = bitmap,
                         actualPageWidthPt = pageW,
                         actualPageHeightPt = pageH
+                    )
+                }
+            } catch (_: OutOfMemoryError) {
+                null
+            } catch (_: IllegalStateException) {
+                null
+            }
+        }
+    }
+
+    fun renderPageForExport(
+        pageIndex: Int,
+        renderScale: Float = 2.0f,
+        maxDimensionPx: Int = 2048
+    ): ExportPageRender? {
+        synchronized(renderLock) {
+            if (closed || pageIndex !in 0 until pageCount) return null
+            return try {
+                renderer.openPage(pageIndex).use { page ->
+                    val pageW = page.width.toFloat().coerceAtLeast(1f)
+                    val pageH = page.height.toFloat().coerceAtLeast(1f)
+                    val safeScale = renderScale.coerceIn(0.5f, 4.0f)
+
+                    var outW = (pageW * safeScale).roundToInt().coerceAtLeast(1)
+                    var outH = (pageH * safeScale).roundToInt().coerceAtLeast(1)
+                    val maxOut = max(outW, outH)
+                    if (maxOut > maxDimensionPx) {
+                        val clamp = maxDimensionPx.toFloat() / maxOut.toFloat()
+                        outW = max(1, (outW * clamp).roundToInt())
+                        outH = max(1, (outH * clamp).roundToInt())
+                    }
+
+                    val bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+                    bitmap.eraseColor(Color.WHITE)
+                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                    ExportPageRender(
+                        bitmap = bitmap,
+                        widthPt = pageW,
+                        heightPt = pageH
                     )
                 }
             } catch (_: OutOfMemoryError) {
