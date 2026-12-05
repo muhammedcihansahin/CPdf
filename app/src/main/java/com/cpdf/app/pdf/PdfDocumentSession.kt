@@ -163,6 +163,40 @@ class PdfDocumentSession private constructor(
         }
     }
 
+    fun renderPageThumbnail(pageIndex: Int, maxEdgePx: Int = 220): Bitmap? {
+        synchronized(renderLock) {
+            if (closed || pageIndex !in 0 until pageCount) return null
+            return try {
+                renderer.openPage(pageIndex).use { page ->
+                    val pageW = page.width.toFloat().coerceAtLeast(1f)
+                    val pageH = page.height.toFloat().coerceAtLeast(1f)
+                    val targetMax = maxEdgePx.coerceIn(120, 360)
+                    val outW: Int
+                    val outH: Int
+                    if (pageH >= pageW) {
+                        outH = targetMax
+                        outW = ((targetMax.toFloat() * pageW) / pageH)
+                            .roundToInt()
+                            .coerceIn(72, targetMax)
+                    } else {
+                        outW = targetMax
+                        outH = ((targetMax.toFloat() * pageH) / pageW)
+                            .roundToInt()
+                            .coerceIn(72, targetMax)
+                    }
+                    val bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+                    bitmap.eraseColor(Color.WHITE)
+                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    bitmap
+                }
+            } catch (_: OutOfMemoryError) {
+                null
+            } catch (_: IllegalStateException) {
+                null
+            }
+        }
+    }
+
     fun updateLayoutIfPageSizeChanged(
         pageIndex: Int,
         actualWidthPt: Float,

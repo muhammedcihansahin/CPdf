@@ -197,4 +197,17 @@
     <string name="editor_menu_gesture_settings">Jest Ayarları</string>
     <string name="editor_menu_gesture_guide">Özel Jest Rehberi</string>
     <string name="editor_fast_scroll_page_format">Sayfa %1$d / %2$d</string>
+
+    <string name="editor_menu_page_grid">Sayfa Izgarası &amp; Yer İmleri</string>
+    <string name="editor_bookmark_toggle_cd">Sayfayı yer imlerine ekle veya kaldır</string>
+    <string name="editor_bookmark_added">Sayfa %1$d yer imlerine eklendi</string>
+    <string name="editor_bookmark_removed">Sayfa %1$d yer iminden kaldırıldı</string>
+    <string name="page_nav_title">Sayfalar</string>
+    <string name="page_nav_filter_all">Tümü (%1$d)</string>
+    <string name="page_nav_filter_bookmarked">Yer İmleri (%1$d)</string>
+    <string name="page_nav_filter_annotated">Notlu (%1$d)</string>
+    <string name="page_nav_empty_bookmarked">Henüz yer imi eklenmiş sayfa yok.\nBir sayfadaki yıldız ikonuna dokunarak yer imi ekleyebilirsiniz.</string>
+    <string name="page_nav_empty_annotated">Henüz el yazısı notu bulunan sayfa yok.</string>
+    <string name="page_nav_annotated_badge">✎</string>
+    <string name="page_nav_close_cd">Sayfa gezginini kapat</string>
 </resources>

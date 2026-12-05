@@ -185,7 +185,9 @@ class InkSidecarRepository(private val rootDir: File) {
 
             var allOk = true
             for (file in files) {
-                if (!file.isFile || !file.name.endsWith(PAGE_FILE_SUFFIX)) continue
+                val isSidecarFile = file.name.endsWith(PAGE_FILE_SUFFIX) ||
+                    file.name == BOOKMARKS_FILE_NAME
+                if (!file.isFile || !isSidecarFile) continue
                 val dst = File(newDir, file.name)
                 if (!dst.exists()) {
                     val moved = file.renameTo(dst)
@@ -205,6 +207,92 @@ class InkSidecarRepository(private val rootDir: File) {
             }
             cleanupEmptyDocDir(oldDir)
             return allOk
+        }
+    }
+
+    fun getBookmarksFile(documentKey: String): File {
+        return File(getDocumentDir(documentKey), BOOKMARKS_FILE_NAME)
+    }
+
+    fun loadBookmarks(documentKey: String): Set<Int> {
+        synchronized(ioLock) {
+            val file = getBookmarksFile(documentKey)
+            if (!file.isFile) return emptySet()
+            return try {
+                val lines = file.readLines(StandardCharsets.UTF_8)
+                if (lines.isEmpty() || lines[0].trim() != BOOKMARKS_HEADER) {
+                    return emptySet()
+                }
+                val parsed = sortedSetOf<Int>()
+                for (i in 1 until lines.size) {
+                    val idx = lines[i].trim().toIntOrNull()
+                    if (idx != null && idx >= 0) {
+                        parsed.add(idx)
+                    }
+                }
+                LinkedHashSet(parsed)
+            } catch (_: IOException) {
+                emptySet()
+            }
+        }
+    }
+
+    fun saveBookmarks(documentKey: String, pageIndices: Set<Int>): Boolean {
+        synchronized(ioLock) {
+            val docDir = getDocumentDir(documentKey)
+            val targetFile = getBookmarksFile(documentKey)
+            val cleaned = pageIndices.filter { it >= 0 }.toSortedSet()
+
+            if (cleaned.isEmpty()) {
+                val deleted = if (targetFile.exists()) targetFile.delete() else true
+                cleanupEmptyDocDir(docDir)
+                return deleted
+            }
+
+            if (!docDir.exists() && !docDir.mkdirs()) {
+                return false
+            }
+
+            val sb = StringBuilder(64)
+            sb.append(BOOKMARKS_HEADER).append('\n')
+            for (idx in cleaned) {
+                sb.append(idx).append('\n')
+            }
+
+            val tmpFile = File(docDir, "${targetFile.name}.tmp")
+            return try {
+                FileOutputStream(tmpFile).use { fos ->
+                    fos.write(sb.toString().toByteArray(StandardCharsets.UTF_8))
+                    fos.flush()
+                }
+                if (targetFile.exists() && !targetFile.delete()) {
+                    if (!tmpFile.renameTo(targetFile)) {
+                        tmpFile.delete()
+                        return false
+                    }
+                    return true
+                }
+                if (!tmpFile.renameTo(targetFile)) {
+                    tmpFile.delete()
+                    return false
+                }
+                true
+            } catch (_: IOException) {
+                tmpFile.delete()
+                false
+            }
+        }
+    }
+
+    fun toggleBookmark(documentKey: String, pageIndex: Int): Set<Int> {
+        synchronized(ioLock) {
+            val current = loadBookmarks(documentKey).toMutableSet()
+            if (pageIndex < 0) return LinkedHashSet(current.toSortedSet())
+            if (!current.add(pageIndex)) {
+                current.remove(pageIndex)
+            }
+            saveBookmarks(documentKey, current)
+            return LinkedHashSet(current.toSortedSet())
         }
     }
 
@@ -236,6 +324,8 @@ class InkSidecarRepository(private val rootDir: File) {
         const val SIDECAR_DIR_NAME = "sidecars"
         private const val PAGE_FILE_PREFIX = "page_"
         private const val PAGE_FILE_SUFFIX = ".cpink"
+        private const val BOOKMARKS_FILE_NAME = "bookmarks.v1"
+        private const val BOOKMARKS_HEADER = "CPDF_BM_V1"
 
         fun computeDocumentKey(uriString: String): String {
             val digest = MessageDigest.getInstance("SHA-256")

@@ -36,6 +36,6 @@ Kullanıcının onayladığı GUI iyileştirmeleri ve üretkenlik özelliklerini
 | :--- | :--- | :---: | :--- | :--- |
 | 07 | Kütüphane 1. sayfa kapak önizlemeleri, Grid/Liste görünümü ve klasör renkleri | `[x]` | `06` | [07-kutuphane-kapak-grid-ve-klasor-renkleri.md](tasks/07-kutuphane-kapak-grid-ve-klasor-renkleri.md) |
 | 08 | Editörde tam ekran modu, hızlı sayfa sürgüsü, genişlik kilidi ve Gece/Sepya okuma filtresi | `[x]` | `07` | [08-editor-tam-ekran-hizli-surgu-ve-okuma-filtreleri.md](tasks/08-editor-tam-ekran-hizli-surgu-ve-okuma-filtreleri.md) |
-| 09 | Sayfa küçük resim ızgarası, yer imleri ve "Sadece Notlu Sayfalar" filtresi | `[ ]` | `08` | [09-sayfa-izgarasi-yer-imleri-ve-notlu-filtre.md](tasks/09-sayfa-izgarasi-yer-imleri-ve-notlu-filtre.md) |
+| 09 | Sayfa küçük resim ızgarası, yer imleri ve "Sadece Notlu Sayfalar" filtresi | `[x]` | `08` | [09-sayfa-izgarasi-yer-imleri-ve-notlu-filtre.md](tasks/09-sayfa-izgarasi-yer-imleri-ve-notlu-filtre.md) |
 | 10 | Kement (Lasso) seçim, taşıma, boyutlandırma, renk değiştirme ve kopyalama aracı | `[ ]` | `09` | [10-kement-lasso-secim-ve-duzenleme-araci.md](tasks/10-kement-lasso-secim-ve-duzenleme-araci.md) |
 | 11 | Sayfalar arasına not sayfası ekleme, `.cpink` yedek paketi ve `v1.1` APK çıkışı | `[ ]` | `10` | [11-not-sayfalari-cpink-yedek-ve-v1-1-surum.md](tasks/11-not-sayfalari-cpink-yedek-ve-v1-1-surum.md) |

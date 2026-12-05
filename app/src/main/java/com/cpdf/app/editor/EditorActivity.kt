@@ -104,6 +104,7 @@ class EditorActivity : AppCompatActivity() {
     private var currentDocumentKey: String? = null
     private val savedPagesOnDisk = HashSet<Int>()
     private val loadedOrLoadingPages = HashSet<Int>()
+    private val bookmarkedPages = LinkedHashSet<Int>()
     private var autoSaveJob: Job? = null
     private var exportJob: Job? = null
     private var pendingExportRange: ExportPageRange? = null
@@ -197,7 +198,10 @@ class EditorActivity : AppCompatActivity() {
         binding.btnFullscreen.setOnClickListener { setFullscreen(true) }
         binding.btnExitFullscreen.setOnClickListener { setFullscreen(false) }
         binding.btnMoreOptions.setOnClickListener { showMoreOptionsMenu(it) }
-        binding.cardPageIndicator.setOnClickListener { showGoToPageDialog() }
+        binding.cardPageIndicator.setOnClickListener { openPageNavigatorSheet() }
+        binding.cardBookmarkQuick.setOnClickListener {
+            toggleBookmarkForPage(currentPageIndex, showNotice = true)
+        }
         binding.cardModeIndicator.setOnClickListener { showGestureSettingsDialog() }
 
         binding.fastPageScrubber.listener = object : FastPageScrubberView.Listener {
@@ -245,6 +249,7 @@ class EditorActivity : AppCompatActivity() {
                     currentPage + 1,
                     pageCount
                 )
+                updateCurrentPageBookmarkUi()
             }
 
             override fun onScrollProgressChanged(
@@ -517,6 +522,7 @@ class EditorActivity : AppCompatActivity() {
         commandStack = InkCommandStack()
         savedPagesOnDisk.clear()
         loadedOrLoadingPages.clear()
+        bookmarkedPages.clear()
         autoSaveJob?.cancel()
 
         totalPages = session.pageCount
@@ -536,6 +542,7 @@ class EditorActivity : AppCompatActivity() {
         } else {
             binding.fastPageScrubber.hideImmediately()
         }
+        updateCurrentPageBookmarkUi()
         applyEditorChromeVisibility()
         renderModePill(GestureAction.IDLE, isStylus = false, graceRemainingMs = 0L)
 
@@ -543,8 +550,9 @@ class EditorActivity : AppCompatActivity() {
         binding.pdfCanvasView.attachDocument(session, cache, coordinator)
 
         lifecycleScope.launch {
-            val (diskPages, existingDoc) = withContext(Dispatchers.IO) {
+            val (diskPages, diskBookmarks, existingDoc) = withContext(Dispatchers.IO) {
                 val pages = sidecarRepository.listSavedPageIndices(docKey)
+                val bookmarks = sidecarRepository.loadBookmarks(docKey)
                 val existing = libraryRepository.getDocument(docKey)
                 libraryRepository.upsertOpenedDocument(
                     uriString = session.uri.toString(),
@@ -553,11 +561,14 @@ class EditorActivity : AppCompatActivity() {
                     folderId = requestedFolderId,
                     annotatedPageCount = pages.size
                 )
-                pages to existing
+                Triple(pages, bookmarks, existing)
             }
             if (isFinishing || isDestroyed || currentDocumentKey != docKey) return@launch
             savedPagesOnDisk.clear()
             savedPagesOnDisk.addAll(diskPages)
+            bookmarkedPages.clear()
+            bookmarkedPages.addAll(diskBookmarks)
+            updateCurrentPageBookmarkUi()
             if (diskPages.isNotEmpty() && inkStore.getDirtyPageIndices().isEmpty()) {
                 binding.tvSaveStatus.text = getString(R.string.save_status_saved)
             }
@@ -570,6 +581,7 @@ class EditorActivity : AppCompatActivity() {
             }
             if (resumePage > 0) {
                 currentPageIndex = resumePage
+                updateCurrentPageBookmarkUi()
                 binding.pdfCanvasView.post {
                     if (!isFinishing && !isDestroyed && currentDocumentKey == docKey) {
                         binding.pdfCanvasView.scrollToPage(resumePage)
@@ -1164,16 +1176,23 @@ class EditorActivity : AppCompatActivity() {
 
     private fun showMoreOptionsMenu(anchor: View) {
         PopupMenu(this, anchor).apply {
+            if (documentSession != null && totalPages > 0) {
+                menu.add(0, MENU_MORE_PAGE_GRID, 0, R.string.editor_menu_page_grid)
+            }
             if (totalPages > 1) {
-                menu.add(0, MENU_MORE_GOTO, 0, R.string.editor_menu_go_to_page)
+                menu.add(0, MENU_MORE_GOTO, 1, R.string.editor_menu_go_to_page)
             }
             if (documentSession != null) {
-                menu.add(0, MENU_MORE_EXPORT, 1, R.string.editor_menu_export_pdf)
+                menu.add(0, MENU_MORE_EXPORT, 2, R.string.editor_menu_export_pdf)
             }
-            menu.add(0, MENU_MORE_GESTURE_SETTINGS, 2, R.string.editor_menu_gesture_settings)
-            menu.add(0, MENU_MORE_GESTURE_GUIDE, 3, R.string.editor_menu_gesture_guide)
+            menu.add(0, MENU_MORE_GESTURE_SETTINGS, 3, R.string.editor_menu_gesture_settings)
+            menu.add(0, MENU_MORE_GESTURE_GUIDE, 4, R.string.editor_menu_gesture_guide)
             setOnMenuItemClickListener { item ->
                 when (item.itemId) {
+                    MENU_MORE_PAGE_GRID -> {
+                        openPageNavigatorSheet()
+                        true
+                    }
                     MENU_MORE_GOTO -> {
                         showGoToPageDialog()
                         true
@@ -1195,6 +1214,97 @@ class EditorActivity : AppCompatActivity() {
             }
             show()
         }
+    }
+
+    private fun openPageNavigatorSheet() {
+        val session = documentSession ?: return
+        if (totalPages <= 0) return
+
+        val inMemoryCounts = buildInMemoryStrokeCounts()
+        val effectiveAnnotated = PageNavigatorFilterMath.resolveEffectiveAnnotatedPages(
+            savedOnDisk = savedPagesOnDisk,
+            inMemoryStrokeCounts = inMemoryCounts
+        )
+
+        PageNavigatorSheet(
+            context = this,
+            session = session,
+            tileCache = tileCache,
+            currentPageIndex = currentPageIndex.coerceIn(0, totalPages - 1),
+            initialBookmarks = bookmarkedPages,
+            annotatedPages = effectiveAnnotated,
+            readingFilterMode = readingFilterMode,
+            callbacks = object : PageNavigatorSheet.Callbacks {
+                override fun onPageSelected(pageIndex: Int) {
+                    binding.pdfCanvasView.scrollToPage(pageIndex)
+                }
+
+                override fun onBookmarkToggled(pageIndex: Int): Set<Int> {
+                    return toggleBookmarkForPage(pageIndex, showNotice = false)
+                }
+
+                override fun onGoToPageRequested() {
+                    showGoToPageDialog()
+                }
+            }
+        ).show()
+    }
+
+    private fun toggleBookmarkForPage(pageIndex: Int, showNotice: Boolean): Set<Int> {
+        if (pageIndex !in 0 until totalPages) return LinkedHashSet(bookmarkedPages)
+        val docKey = currentDocumentKey ?: return LinkedHashSet(bookmarkedPages)
+
+        val added = if (!bookmarkedPages.add(pageIndex)) {
+            bookmarkedPages.remove(pageIndex)
+            false
+        } else {
+            true
+        }
+        updateCurrentPageBookmarkUi()
+
+        val snapshot = LinkedHashSet(bookmarkedPages)
+        lifecycleScope.launch(NonCancellable) {
+            withContext(Dispatchers.IO) {
+                sidecarRepository.saveBookmarks(docKey, snapshot)
+            }
+        }
+
+        if (showNotice) {
+            showTransientPillNotice(
+                message = getString(
+                    if (added) R.string.editor_bookmark_added else R.string.editor_bookmark_removed,
+                    pageIndex + 1
+                ),
+                bgRes = if (added) R.color.cpdf_mode_draw_bg else R.color.cpdf_mode_scroll_bg,
+                textRes = if (added) R.color.cpdf_mode_draw_text else R.color.cpdf_mode_scroll_text,
+                durationMs = SHAPE_NOTICE_DURATION_MS
+            )
+        }
+        return snapshot
+    }
+
+    private fun updateCurrentPageBookmarkUi() {
+        val isBookmarked = currentPageIndex in bookmarkedPages
+        binding.ivBookmarkQuick.setImageResource(
+            if (isBookmarked) R.drawable.ic_bookmark_filled else R.drawable.ic_bookmark_outline
+        )
+        val tint = if (isBookmarked) {
+            0xFFFBBF24.toInt()
+        } else {
+            ContextCompat.getColor(this, R.color.cpdf_pill_text)
+        }
+        binding.ivBookmarkQuick.setColorFilter(tint)
+    }
+
+    private fun buildInMemoryStrokeCounts(): Map<Int, Int> {
+        val allocated = inkStore.getAllocatedPageIndices()
+        if (allocated.isEmpty()) return emptyMap()
+        val counts = HashMap<Int, Int>(allocated.size)
+        for (idx in allocated) {
+            val layer = inkStore.getPageOrNull(idx) ?: continue
+            counts[idx] = layer.strokeCount
+        }
+        return counts
     }
 
     private fun setFullscreen(enabled: Boolean) {
@@ -1328,6 +1438,7 @@ class EditorActivity : AppCompatActivity() {
         }
         currentDocumentKey = null
         hasModifiedInkInSession = false
+        bookmarkedPages.clear()
         savedPagesOnDisk.clear()
         loadedOrLoadingPages.clear()
 
@@ -1367,6 +1478,7 @@ class EditorActivity : AppCompatActivity() {
         private const val KEY_PEN_BAR_COLLAPSED = "pen_bar_collapsed"
         private const val KEY_READING_FILTER = "reading_filter_mode"
         private const val KEY_WIDTH_LOCK = "fit_to_width_locked"
+        private const val MENU_MORE_PAGE_GRID = 0
         private const val MENU_MORE_GOTO = 1
         private const val MENU_MORE_EXPORT = 2
         private const val MENU_MORE_GESTURE_SETTINGS = 3
