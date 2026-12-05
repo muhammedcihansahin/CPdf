@@ -28,4 +28,6 @@
     <color name="cpdf_pdf_badge_fg">#60A5FA</color>
     <color name="cpdf_guide_badge_bg">#1E1B4B</color>
     <color name="cpdf_guide_badge_fg">#A5B4FC</color>
+    <color name="cpdf_cover_surface">#0F172A</color>
+    <color name="cpdf_progress_track">#334155</color>
 </resources>

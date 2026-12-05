@@ -19,13 +19,25 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="14dp"
-        android:paddingVertical="12dp">
+        android:paddingVertical="11dp">
 
-        <FrameLayout
+        <com.google.android.material.card.MaterialCardView
             android:id="@+id/badgeContainer"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            tools:background="@color/cpdf_pdf_badge_bg">
+            android:layout_width="46dp"
+            android:layout_height="58dp"
+            app:cardBackgroundColor="@color/cpdf_cover_surface"
+            app:cardCornerRadius="10dp"
+            app:cardElevation="0dp"
+            app:strokeColor="@color/cpdf_dock_outline"
+            app:strokeWidth="1dp">
+
+            <ImageView
+                android:id="@+id/ivEntryCover"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:importantForAccessibility="no"
+                android:scaleType="centerCrop"
+                android:visibility="gone" />
 
             <ImageView
                 android:id="@+id/ivEntryIcon"
@@ -35,7 +47,7 @@
                 android:importantForAccessibility="no"
                 tools:src="@drawable/ic_pdf_doc"
                 tools:tint="@color/cpdf_pdf_badge_fg" />
-        </FrameLayout>
+        </com.google.android.material.card.MaterialCardView>
 
         <LinearLayout
             android:layout_width="0dp"
@@ -65,16 +77,47 @@
                 android:textAppearance="@style/TextAppearance.Material3.BodySmall"
                 tools:text="Sayfa 24 / 312 • 8 notlu sayfa" />
 
-            <TextView
-                android:id="@+id/tvEntryMeta"
+            <LinearLayout
+                android:id="@+id/metaRow"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:alpha="0.58"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:textAppearance="@style/TextAppearance.Material3.LabelSmall"
-                tools:text="Matematik • 05 Ara 13:20" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <View
+                    android:id="@+id/viewFolderColorDot"
+                    android:layout_width="8dp"
+                    android:layout_height="8dp"
+                    android:layout_marginEnd="6dp"
+                    android:visibility="gone"
+                    tools:visibility="visible" />
+
+                <TextView
+                    android:id="@+id/tvEntryMeta"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:alpha="0.60"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textAppearance="@style/TextAppearance.Material3.LabelSmall"
+                    tools:text="Matematik • 05 Ara 13:20" />
+            </LinearLayout>
+
+            <com.google.android.material.progressindicator.LinearProgressIndicator
+                android:id="@+id/progressReading"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:max="100"
+                android:visibility="gone"
+                app:indicatorColor="@color/cpdf_primary"
+                app:trackColor="@color/cpdf_progress_track"
+                app:trackCornerRadius="2dp"
+                app:trackThickness="3dp"
+                tools:progress="35"
+                tools:visibility="visible" />
         </LinearLayout>
 
         <ImageButton

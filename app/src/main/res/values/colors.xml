@@ -50,4 +50,6 @@
     <color name="cpdf_pdf_badge_fg">#2563EB</color>
     <color name="cpdf_guide_badge_bg">#EEF2FF</color>
     <color name="cpdf_guide_badge_fg">#3730A3</color>
+    <color name="cpdf_cover_surface">#F1F5F9</color>
+    <color name="cpdf_progress_track">#E2E8F0</color>
 </resources>

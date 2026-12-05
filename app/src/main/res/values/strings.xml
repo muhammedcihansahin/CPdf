@@ -167,4 +167,18 @@
     <string name="gesture_guide_quick_settings">Hızlı Ayarlar</string>
     <string name="gesture_guide_default_eraser">Varsayılan silgi modu</string>
     <string name="gesture_guide_done_button">Tamam / Kaydet</string>
+
+    <string name="library_view_mode_grid_cd">Izgara görünümüne geç</string>
+    <string name="library_view_mode_list_cd">Liste görünümüne geç</string>
+    <string name="library_folder_edit_title">Klasörü Düzenle</string>
+    <string name="library_folder_color_label">Klasör Rengi</string>
+    <string name="library_menu_edit_folder">Düzenle (Ad ve Renk)</string>
+    <string name="library_grid_annotated_badge_format">✎ %1$d</string>
+    <string name="library_folder_color_amber">Kehribar Sarısı</string>
+    <string name="library_folder_color_blue">Kobalt Mavisi</string>
+    <string name="library_folder_color_emerald">Zümrüt Yeşili</string>
+    <string name="library_folder_color_rose">Gül Kırmızısı</string>
+    <string name="library_folder_color_violet">Eflatun Mor</string>
+    <string name="library_folder_color_teal">Deniz Turkuazı</string>
+    <string name="library_folder_color_slate">Kurşun Grisi</string>
 </resources>

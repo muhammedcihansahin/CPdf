@@ -174,4 +174,40 @@ class LibraryRepositoryTest {
         val refreshed = libRepo.refreshAnnotatedCounts(sidecarRepo)
         assertTrue(refreshed.documents.all { it.annotatedPageCount == 0 })
     }
+
+    @Test
+    fun folderColorPersistenceV1BackwardCompatibilityAndDocumentColorWork() {
+        val libDir = tempFolder.newFolder("lib_colors")
+        val repo = LibraryRepository(libDir)
+
+        val blueFolder = repo.createFolder("Fizik", color = FolderColor.BLUE, nowMs = 10L)!!
+        assertEquals(FolderColor.BLUE, blueFolder.color)
+        val doc = repo.upsertOpenedDocument("content://phys/ch1.pdf", "Fizik1.pdf", 25, blueFolder.id, nowMs = 20L)
+
+        // Update name and color together
+        assertTrue(repo.updateFolder(blueFolder.id, "Fizik İleri", FolderColor.VIOLET))
+        assertTrue(repo.updateFolderColor(blueFolder.id, FolderColor.EMERALD))
+
+        val reloaded = LibraryRepository(libDir).load()
+        assertEquals(FolderColor.EMERALD, reloaded.folders.first { it.id == blueFolder.id }.color)
+
+        val visible = LibraryRepository(libDir).queryVisibleItems(null, "", LibrarySortOrder.RECENT)
+        val docItems = visible.filterIsInstance<LibraryListItem.DocumentItem>()
+            .filter { it.document.documentKey == doc.documentKey }
+        assertTrue(docItems.isNotEmpty())
+        assertTrue(docItems.all { it.folderName == "Fizik İleri" && it.folderColor == FolderColor.EMERALD })
+
+        // Write a legacy v1.0 4-column TSV folder record and verify default AMBER fallback
+        val legacyDir = tempFolder.newFolder("lib_legacy_v1")
+        val indexFile = java.io.File(legacyDir, "library_index.v1")
+        indexFile.writeText(
+            "CPDF_LIB_V1\n" +
+                "F\tfld_legacy\tEski Klasör\t123456\n",
+            java.nio.charset.StandardCharsets.UTF_8
+        )
+        val legacySnap = LibraryRepository(legacyDir).load()
+        assertEquals(1, legacySnap.folders.size)
+        assertEquals("Eski Klasör", legacySnap.folders[0].name)
+        assertEquals(FolderColor.AMBER, legacySnap.folders[0].color)
+    }
 }

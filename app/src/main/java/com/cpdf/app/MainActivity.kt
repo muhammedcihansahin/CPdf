@@ -1,15 +1,22 @@
 package com.cpdf.app
 
 import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.text.Editable
 import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
 import android.widget.PopupMenu
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
@@ -18,15 +25,20 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.cpdf.app.databinding.ActivityMainBinding
 import com.cpdf.app.editor.EditorActivity
 import com.cpdf.app.editor.GestureGuideDialog
+import com.cpdf.app.library.CoverThumbnailLoader
+import com.cpdf.app.library.CoverThumbnailStore
+import com.cpdf.app.library.FolderColor
 import com.cpdf.app.library.LibraryAdapter
 import com.cpdf.app.library.LibraryDocument
 import com.cpdf.app.library.LibraryFolder
 import com.cpdf.app.library.LibraryRepository
 import com.cpdf.app.library.LibrarySortOrder
+import com.cpdf.app.library.LibraryViewMode
 import com.cpdf.app.storage.InkSidecarRepository
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.io.File
@@ -46,11 +58,19 @@ class MainActivity : AppCompatActivity() {
     private val sidecarRepository by lazy {
         InkSidecarRepository(File(filesDir, InkSidecarRepository.SIDECAR_DIR_NAME))
     }
+    private val coverStore by lazy {
+        CoverThumbnailStore(File(cacheDir, CoverThumbnailStore.COVERS_DIR_NAME))
+    }
+    private val coverLoader by lazy {
+        CoverThumbnailLoader(this, coverStore)
+    }
 
     private var currentFolderId: String? = null
     private var currentFolderName: String? = null
+    private var currentFolderColor: FolderColor = FolderColor.AMBER
     private var currentSearchQuery: String = ""
     private var currentSortOrder: LibrarySortOrder = LibrarySortOrder.RECENT
+    private var currentViewMode: LibraryViewMode = LibraryViewMode.GRID
     private var pendingRelinkDocument: LibraryDocument? = null
 
     private val backPressedCallback = object : OnBackPressedCallback(false) {
@@ -108,7 +128,9 @@ class MainActivity : AppCompatActivity() {
                     newUriString = newUri.toString(),
                     newDisplayName = newName,
                     sidecarRepository = sidecarRepository
-                )
+                )?.also { migrated ->
+                    coverLoader.migrate(oldDoc.documentKey, migrated.documentKey)
+                }
             }
             if (isFinishing || isDestroyed) return@launch
             reloadLibrary(refreshFromDisk = false)
@@ -143,6 +165,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         currentSortOrder = loadSortOrder()
+        currentViewMode = loadViewMode()
         onBackPressedDispatcher.addCallback(this, backPressedCallback)
 
         binding.tvVersion.text = getString(R.string.app_version_format, BuildConfig.VERSION_NAME)
@@ -154,33 +177,85 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        coverLoader.clearFailures()
         reloadLibrary(refreshFromDisk = true)
     }
 
+    override fun onDestroy() {
+        coverLoader.clearMemory()
+        super.onDestroy()
+    }
+
     private fun setupRecyclerView() {
-        libraryAdapter = LibraryAdapter(object : LibraryAdapter.Listener {
-            override fun onFolderClicked(folder: LibraryFolder) {
-                currentFolderId = folder.id
-                currentFolderName = folder.name
-                backPressedCallback.isEnabled = true
-                updateBreadcrumbUi()
-                reloadLibrary(refreshFromDisk = false)
-            }
+        libraryAdapter = LibraryAdapter(
+            listener = object : LibraryAdapter.Listener {
+                override fun onFolderClicked(folder: LibraryFolder) {
+                    currentFolderId = folder.id
+                    currentFolderName = folder.name
+                    currentFolderColor = folder.color
+                    backPressedCallback.isEnabled = true
+                    updateBreadcrumbUi()
+                    reloadLibrary(refreshFromDisk = false)
+                }
 
-            override fun onFolderMenuClicked(anchor: View, folder: LibraryFolder) {
-                showFolderPopupMenu(anchor, folder)
-            }
+                override fun onFolderMenuClicked(anchor: View, folder: LibraryFolder) {
+                    showFolderPopupMenu(anchor, folder)
+                }
 
-            override fun onDocumentClicked(document: LibraryDocument) {
-                openLibraryDocument(document)
-            }
+                override fun onDocumentClicked(document: LibraryDocument) {
+                    openLibraryDocument(document)
+                }
 
-            override fun onDocumentMenuClicked(anchor: View, document: LibraryDocument) {
-                showDocumentPopupMenu(anchor, document)
-            }
-        })
-        binding.rvLibrary.layoutManager = LinearLayoutManager(this)
+                override fun onDocumentMenuClicked(anchor: View, document: LibraryDocument) {
+                    showDocumentPopupMenu(anchor, document)
+                }
+            },
+            coverLoader = coverLoader,
+            coroutineScope = lifecycleScope
+        )
         binding.rvLibrary.adapter = libraryAdapter
+        applyLayoutManager()
+    }
+
+    private fun applyLayoutManager() {
+        val density = resources.displayMetrics.density
+        val topPad = binding.rvLibrary.paddingTop
+        val bottomPad = binding.rvLibrary.paddingBottom
+
+        binding.rvLibrary.recycledViewPool.clear()
+        if (currentViewMode == LibraryViewMode.GRID) {
+            val span = computeGridSpanCount()
+            val glm = GridLayoutManager(this, span)
+            glm.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+                override fun getSpanSize(position: Int): Int {
+                    return if (libraryAdapter.isFullSpanHeader(position)) span else 1
+                }
+            }
+            binding.rvLibrary.layoutManager = glm
+            val padH = (11f * density).roundToInt()
+            binding.rvLibrary.setPadding(padH, topPad, padH, bottomPad)
+        } else {
+            binding.rvLibrary.layoutManager = LinearLayoutManager(this)
+            val padH = (16f * density).roundToInt()
+            binding.rvLibrary.setPadding(padH, topPad, padH, bottomPad)
+        }
+        libraryAdapter.setViewMode(currentViewMode)
+        updateViewModeButtonUi()
+    }
+
+    private fun computeGridSpanCount(): Int {
+        val widthDp = resources.configuration.screenWidthDp
+        return (widthDp / 172).coerceIn(2, 4)
+    }
+
+    private fun updateViewModeButtonUi() {
+        if (currentViewMode == LibraryViewMode.GRID) {
+            binding.btnViewMode.setImageResource(R.drawable.ic_view_list)
+            binding.btnViewMode.contentDescription = getString(R.string.library_view_mode_list_cd)
+        } else {
+            binding.btnViewMode.setImageResource(R.drawable.ic_view_grid)
+            binding.btnViewMode.contentDescription = getString(R.string.library_view_mode_grid_cd)
+        }
     }
 
     private fun setupUiListeners() {
@@ -194,6 +269,15 @@ class MainActivity : AppCompatActivity() {
         binding.btnGestureGuide.setOnClickListener { GestureGuideDialog.show(this) }
 
         binding.btnCreateFolder.setOnClickListener { showCreateOrRenameFolderDialog(null) }
+        binding.btnViewMode.setOnClickListener {
+            currentViewMode = if (currentViewMode == LibraryViewMode.GRID) {
+                LibraryViewMode.LIST
+            } else {
+                LibraryViewMode.GRID
+            }
+            saveViewMode(currentViewMode)
+            applyLayoutManager()
+        }
         binding.btnSort.setOnClickListener { showSortPopupMenu(it) }
         binding.btnBackRoot.setOnClickListener { navigateToRootFolder() }
 
@@ -218,6 +302,7 @@ class MainActivity : AppCompatActivity() {
     private fun navigateToRootFolder() {
         currentFolderId = null
         currentFolderName = null
+        currentFolderColor = FolderColor.AMBER
         backPressedCallback.isEnabled = false
         updateBreadcrumbUi()
         reloadLibrary(refreshFromDisk = false)
@@ -227,6 +312,7 @@ class MainActivity : AppCompatActivity() {
         val name = currentFolderName
         if (currentFolderId != null && !name.isNullOrBlank()) {
             binding.folderBreadcrumbBar.visibility = View.VISIBLE
+            binding.ivBreadcrumbFolder.setColorFilter(currentFolderColor.accentArgb(isDarkMode()))
             binding.tvFolderBreadcrumb.text = getString(R.string.library_breadcrumb_format, name)
         } else {
             binding.folderBreadcrumbBar.visibility = View.GONE
@@ -241,7 +327,9 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val (items, snapshot) = withContext(Dispatchers.IO) {
                 val snap = if (refreshFromDisk) {
-                    libraryRepository.refreshAnnotatedCounts(sidecarRepository)
+                    val synced = libraryRepository.refreshAnnotatedCounts(sidecarRepository)
+                    coverStore.pruneOrphans(synced.documents.map { it.documentKey }.toSet())
+                    synced
                 } else {
                     libraryRepository.load()
                 }
@@ -257,6 +345,7 @@ class MainActivity : AppCompatActivity() {
                     return@launch
                 }
                 currentFolderName = folder.name
+                currentFolderColor = folder.color
                 updateBreadcrumbUi()
             }
 
@@ -333,7 +422,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showFolderPopupMenu(anchor: View, folder: LibraryFolder) {
         PopupMenu(this, anchor).apply {
-            menu.add(0, MENU_FOLDER_RENAME, 0, R.string.library_menu_rename)
+            menu.add(0, MENU_FOLDER_RENAME, 0, R.string.library_menu_edit_folder)
             menu.add(0, MENU_FOLDER_DELETE, 1, R.string.library_menu_delete)
             setOnMenuItemClickListener { item ->
                 when (item.itemId) {
@@ -396,6 +485,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showCreateOrRenameFolderDialog(existingFolder: LibraryFolder?) {
+        val dp = resources.displayMetrics.density
+        val isDark = isDarkMode()
+        var selectedColor = existingFolder?.color ?: FolderColor.AMBER
+
         val input = EditText(this).apply {
             hint = getString(R.string.library_folder_name_hint)
             if (existingFolder != null) {
@@ -403,32 +496,98 @@ class MainActivity : AppCompatActivity() {
                 selectAll()
             }
         }
-        val container = FrameLayout(this).apply {
-            val padH = (24 * resources.displayMetrics.density).roundToInt()
-            val padV = (8 * resources.displayMetrics.density).roundToInt()
-            setPadding(padH, padV, padH, 0)
-            addView(input)
+
+        val colorLabel = TextView(this).apply {
+            text = getString(R.string.library_folder_color_label)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            alpha = 0.78f
+            setPadding(0, (14f * dp).roundToInt(), 0, (8f * dp).roundToInt())
         }
 
-        val isRename = existingFolder != null
+        val strokeHighlightColor = resolveAttrColor(android.R.attr.textColorPrimary)
+        val swatchViews = ArrayList<Pair<FolderColor, View>>()
+        val swatchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding((2f * dp).roundToInt(), (4f * dp).roundToInt(), (2f * dp).roundToInt(), (4f * dp).roundToInt())
+        }
+
+        fun refreshSwatches() {
+            for ((color, view) in swatchViews) {
+                val isSelected = color == selectedColor
+                view.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(color.accentArgb(isDark))
+                    if (isSelected) {
+                        setStroke((3f * dp).roundToInt(), strokeHighlightColor)
+                    } else {
+                        setStroke((1f * dp).roundToInt(), color.bgArgb(isDark))
+                    }
+                }
+                val scale = if (isSelected) 1.12f else 1.0f
+                view.scaleX = scale
+                view.scaleY = scale
+                view.isSelected = isSelected
+            }
+        }
+
+        val swatchSizePx = (36f * dp).roundToInt()
+        val swatchGapPx = (10f * dp).roundToInt()
+        for ((index, color) in FolderColor.entries.withIndex()) {
+            val swatch = View(this).apply {
+                contentDescription = getString(folderColorContentDescRes(color))
+                isClickable = true
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(swatchSizePx, swatchSizePx).apply {
+                    if (index < FolderColor.entries.size - 1) {
+                        marginEnd = swatchGapPx
+                    }
+                }
+                setOnClickListener {
+                    selectedColor = color
+                    refreshSwatches()
+                }
+            }
+            swatchViews.add(color to swatch)
+            swatchRow.addView(swatch)
+        }
+        refreshSwatches()
+
+        val colorScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(swatchRow)
+        }
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val padH = (24f * dp).roundToInt()
+            val padV = (8f * dp).roundToInt()
+            setPadding(padH, padV, padH, 0)
+            addView(input)
+            addView(colorLabel)
+            addView(colorScroll)
+        }
+
+        val isEdit = existingFolder != null
         MaterialAlertDialogBuilder(this)
             .setTitle(
-                if (isRename) R.string.library_folder_rename_title
+                if (isEdit) R.string.library_folder_edit_title
                 else R.string.library_folder_create_title
             )
             .setView(container)
             .setPositiveButton(
-                if (isRename) R.string.library_folder_rename_confirm
+                if (isEdit) R.string.library_folder_rename_confirm
                 else R.string.library_folder_create_confirm
             ) { _, _ ->
                 val name = input.text?.toString()?.trim().orEmpty()
                 if (name.isEmpty()) return@setPositiveButton
+                val chosenColor = selectedColor
                 lifecycleScope.launch {
                     withContext(Dispatchers.IO) {
                         if (existingFolder != null) {
-                            libraryRepository.renameFolder(existingFolder.id, name)
+                            libraryRepository.updateFolder(existingFolder.id, name, chosenColor)
                         } else {
-                            libraryRepository.createFolder(name)
+                            libraryRepository.createFolder(name, chosenColor)
                         }
                     }
                     if (!isFinishing && !isDestroyed) {
@@ -513,6 +672,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             withContext(Dispatchers.IO) {
                 libraryRepository.removeDocument(document.documentKey)
+                coverLoader.invalidate(document.documentKey)
             }
             if (!isFinishing && !isDestroyed) {
                 reloadLibrary(refreshFromDisk = false)
@@ -552,6 +712,36 @@ class MainActivity : AppCompatActivity() {
             ?: "document.pdf"
     }
 
+    private fun folderColorContentDescRes(color: FolderColor): Int {
+        return when (color) {
+            FolderColor.AMBER -> R.string.library_folder_color_amber
+            FolderColor.BLUE -> R.string.library_folder_color_blue
+            FolderColor.EMERALD -> R.string.library_folder_color_emerald
+            FolderColor.ROSE -> R.string.library_folder_color_rose
+            FolderColor.VIOLET -> R.string.library_folder_color_violet
+            FolderColor.TEAL -> R.string.library_folder_color_teal
+            FolderColor.SLATE -> R.string.library_folder_color_slate
+        }
+    }
+
+    private fun isDarkMode(): Boolean {
+        return (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+    }
+
+    private fun resolveAttrColor(attrRes: Int): Int {
+        val typedValue = TypedValue()
+        return if (theme.resolveAttribute(attrRes, typedValue, true)) {
+            if (typedValue.resourceId != 0) {
+                getColor(typedValue.resourceId)
+            } else {
+                typedValue.data
+            }
+        } else {
+            0xFF0F172A.toInt()
+        }
+    }
+
     private fun loadSortOrder(): LibrarySortOrder {
         val raw = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
             .getString(KEY_SORT_ORDER, LibrarySortOrder.RECENT.name)
@@ -567,9 +757,25 @@ class MainActivity : AppCompatActivity() {
             .apply()
     }
 
+    private fun loadViewMode(): LibraryViewMode {
+        val raw = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            .getString(KEY_VIEW_MODE, LibraryViewMode.GRID.name)
+        return runCatching {
+            LibraryViewMode.valueOf(raw ?: LibraryViewMode.GRID.name)
+        }.getOrDefault(LibraryViewMode.GRID)
+    }
+
+    private fun saveViewMode(viewMode: LibraryViewMode) {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            .edit()
+            .putString(KEY_VIEW_MODE, viewMode.name)
+            .apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "cpdf_prefs"
         private const val KEY_SORT_ORDER = "library_sort_order"
+        private const val KEY_VIEW_MODE = "library_view_mode"
         private const val MENU_FOLDER_RENAME = 1
         private const val MENU_FOLDER_DELETE = 2
         private const val MENU_DOC_MOVE = 3

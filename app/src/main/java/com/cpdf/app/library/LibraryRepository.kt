@@ -26,7 +26,11 @@ class LibraryRepository(private val rootDir: File) {
         }
     }
 
-    fun createFolder(name: String, nowMs: Long = System.currentTimeMillis()): LibraryFolder? {
+    fun createFolder(
+        name: String,
+        color: FolderColor = FolderColor.AMBER,
+        nowMs: Long = System.currentTimeMillis()
+    ): LibraryFolder? {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return null
         synchronized(ioLock) {
@@ -35,7 +39,8 @@ class LibraryRepository(private val rootDir: File) {
             val created = LibraryFolder(
                 id = "fld_${UUID.randomUUID().toString().replace("-", "").take(8)}",
                 name = trimmed,
-                createdAtMs = nowMs
+                createdAtMs = nowMs,
+                color = color
             )
             folders.add(created)
             saveInternal(LibrarySnapshot(folders, snap.documents))
@@ -52,6 +57,32 @@ class LibraryRepository(private val rootDir: File) {
             if (idx < 0) return false
             val folders = snap.folders.toMutableList()
             folders[idx] = folders[idx].copy(name = trimmed)
+            saveInternal(LibrarySnapshot(folders, snap.documents))
+            return true
+        }
+    }
+
+    fun updateFolder(folderId: String, newName: String, newColor: FolderColor): Boolean {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return false
+        synchronized(ioLock) {
+            val snap = loadInternal()
+            val idx = snap.folders.indexOfFirst { it.id == folderId }
+            if (idx < 0) return false
+            val folders = snap.folders.toMutableList()
+            folders[idx] = folders[idx].copy(name = trimmed, color = newColor)
+            saveInternal(LibrarySnapshot(folders, snap.documents))
+            return true
+        }
+    }
+
+    fun updateFolderColor(folderId: String, newColor: FolderColor): Boolean {
+        synchronized(ioLock) {
+            val snap = loadInternal()
+            val idx = snap.folders.indexOfFirst { it.id == folderId }
+            if (idx < 0) return false
+            val folders = snap.folders.toMutableList()
+            folders[idx] = folders[idx].copy(color = newColor)
             saveInternal(LibrarySnapshot(folders, snap.documents))
             return true
         }
@@ -274,10 +305,10 @@ class LibraryRepository(private val rootDir: File) {
         sortOrder: LibrarySortOrder
     ): List<LibraryListItem> {
         val snap = load()
-        val folderNamesById = HashMap<String, String>(snap.folders.size)
+        val foldersById = HashMap<String, LibraryFolder>(snap.folders.size)
         val docCountsByFolder = HashMap<String, Int>(snap.folders.size)
         for (folder in snap.folders) {
-            folderNamesById[folder.id] = folder.name
+            foldersById[folder.id] = folder
         }
         for (doc in snap.documents) {
             val fid = doc.folderId ?: continue
@@ -302,7 +333,7 @@ class LibraryRepository(private val rootDir: File) {
 
             val matchingDocs = snap.documents
                 .filter { doc ->
-                    val folderName = doc.folderId?.let { folderNamesById[it] }
+                    val folderName = doc.folderId?.let { foldersById[it]?.name }
                     doc.displayName.lowercase().contains(lowerQ) ||
                         (folderName != null && folderName.lowercase().contains(lowerQ))
                 }
@@ -310,22 +341,22 @@ class LibraryRepository(private val rootDir: File) {
             if (matchingDocs.isNotEmpty()) {
                 items.add(LibraryListItem.SectionHeader(LibrarySectionKind.DOCUMENTS, matchingDocs.size))
                 for (doc in matchingDocs) {
-                    val folderName = doc.folderId?.let { folderNamesById[it] }
-                    items.add(LibraryListItem.DocumentItem(doc, folderName))
+                    val folder = doc.folderId?.let { foldersById[it] }
+                    items.add(LibraryListItem.DocumentItem(doc, folder?.name, folder?.color))
                 }
             }
             return items
         }
 
         if (currentFolderId != null) {
-            val folderName = folderNamesById[currentFolderId]
+            val folder = foldersById[currentFolderId]
             val folderDocs = snap.documents
                 .filter { it.folderId == currentFolderId }
                 .sortedWith(comparator)
             if (folderDocs.isNotEmpty()) {
                 items.add(LibraryListItem.SectionHeader(LibrarySectionKind.DOCUMENTS, folderDocs.size))
                 for (doc in folderDocs) {
-                    items.add(LibraryListItem.DocumentItem(doc, folderName))
+                    items.add(LibraryListItem.DocumentItem(doc, folder?.name, folder?.color))
                 }
             }
             return items
@@ -338,8 +369,8 @@ class LibraryRepository(private val rootDir: File) {
                 .take(RECENT_SECTION_LIMIT)
             items.add(LibraryListItem.SectionHeader(LibrarySectionKind.RECENT, recentDocs.size))
             for (doc in recentDocs) {
-                val folderName = doc.folderId?.let { folderNamesById[it] }
-                items.add(LibraryListItem.DocumentItem(doc, folderName))
+                val folder = doc.folderId?.let { foldersById[it] }
+                items.add(LibraryListItem.DocumentItem(doc, folder?.name, folder?.color))
             }
         }
 
@@ -355,8 +386,8 @@ class LibraryRepository(private val rootDir: File) {
             val sortedDocs = snap.documents.sortedWith(comparator)
             items.add(LibraryListItem.SectionHeader(LibrarySectionKind.DOCUMENTS, sortedDocs.size))
             for (doc in sortedDocs) {
-                val folderName = doc.folderId?.let { folderNamesById[it] }
-                items.add(LibraryListItem.DocumentItem(doc, folderName))
+                val folder = doc.folderId?.let { foldersById[it] }
+                items.add(LibraryListItem.DocumentItem(doc, folder?.name, folder?.color))
             }
         }
 
@@ -394,8 +425,13 @@ class LibraryRepository(private val rootDir: File) {
                         val id = unescapeField(parts[1])
                         val name = unescapeField(parts[2])
                         val createdAt = parts[3].toLongOrNull() ?: 0L
+                        val color = if (parts.size >= 5) {
+                            FolderColor.fromKey(unescapeField(parts[4]))
+                        } else {
+                            FolderColor.AMBER
+                        }
                         if (id.isNotEmpty() && name.isNotEmpty()) {
-                            folders.add(LibraryFolder(id, name, createdAt))
+                            folders.add(LibraryFolder(id, name, createdAt, color))
                         }
                     }
                     RECORD_DOCUMENT -> if (parts.size >= 10) {
@@ -442,7 +478,8 @@ class LibraryRepository(private val rootDir: File) {
             sb.append(RECORD_FOLDER).append('\t')
                 .append(escapeField(folder.id)).append('\t')
                 .append(escapeField(folder.name)).append('\t')
-                .append(folder.createdAtMs).append('\n')
+                .append(folder.createdAtMs).append('\t')
+                .append(escapeField(folder.color.key)).append('\n')
         }
         for (doc in snapshot.documents) {
             sb.append(RECORD_DOCUMENT).append('\t')

@@ -1,23 +1,23 @@
 # Proje İlerleme Durumu
 
-- **Güncel Durum:** `CPdf v1.0 Tamamlandı — apkler/CPdf-v1.0.apk Hazır`
-- **Aktif Görev Dosyası:** `Yok (v1.0 yol haritası tamamlandı)`
+- **Güncel Durum:** `v1.1 Geliştirme — Görev 07 Tamamlandı (Sıradaki: Görev 08)`
+- **Aktif Görev Dosyası:** `docs/tasks/08-editor-tam-ekran-hizli-surgu-ve-okuma-filtreleri.md`
 - **Son Güncelleme:** `2026-12-05`
 
 ## Sıradaki Adım (`"haydi devam"` için)
 
-- `CPdf v1.0` yol haritasındaki 6 görev paketinin tamamı başarıyla tamamlandı ve `apkler/CPdf-v1.0.apk` üretildi. Yeni bir özellik, iyileştirme veya `v1.1` sürüm planlaması için kullanıcı talimatı bekleniyor.
+- `docs/TASKS.md` içindeki `v1.1` yol haritasının 2. paketi olan **Görev 08 (`08-editor-tam-ekran-hizli-surgu-ve-okuma-filtreleri.md`)** dosyasını açıp editör tam ekran modu, hızlı sayfa sürgüsü, yatay genişlik kilidi ve Gece/Sepya PDF okuma filtresini geliştir.
 
 ## Son Tamamlanan İşlem
 
-- **Görev 06 (`06-kutuphane-klasorler-ve-v1-surum.md`) tamamlandı:**
-  - `LibraryModels.kt` & `LibraryRepository.kt` (saf Kotlin klasörlü kütüphane ve son açılanlar deposu, okuma ilerlemesi, arama, sıralama: Son Açılan / Ada Göre / En Çok Notlu).
-  - `InkSidecarRepository.kt` (`migrateDocumentSidecars` ile URI yeniden bağlamada el yazısı notlarını koruma).
-  - `MainActivity.kt`, `LibraryAdapter.kt`, `activity_main.xml`, `item_library_entry.xml` (Samsung Notes tarzı son açılanlar + klasörlü kütüphane, klasör oluştur/yeniden adlandır/sil, klasöre taşı, kayıp URI uyarı ve yeniden bağlama akışı, `CPdf v1.0` sürüm göstergesi).
-  - `GestureGuideDialog.kt` & `dialog_gesture_guide.xml` (ilk açılışta ve kütüphane/editör üzerinden erişilebilen görsel Özel Jest & S-Pen Rehberi, 0.8 sn grace süresi / varsayılan silgi / S-Pen hızlı ayarları ve `CPdf v1.0` sürüm etiketi).
-  - `EditorActivity.kt` (açılışta kütüphaneye kayıt, kaldığı son sayfaya otomatik devam ve oturum sonunda ilerleme senkronizasyonu).
-  - `apkler/CPdf-v1.0.apk` (kurulabilir debug APK, 16 MB) üretildi.
-- **Doğrulama:** `./gradlew assembleDebug assembleRelease testDebugUnitTest --stacktrace` başarıyla geçti (`BUILD SUCCESSFUL`, 46/46 test: `LibraryRepositoryTest` 3/3 + `SidecarBinaryCodecTest` 5/5 + `StrokeEraserAndShapeTest` 8/8 + `GestureStateMachineTest` 13/13 + `InkCommandStackTest` 4/4 + `PdfViewportMathTest` 9/9 + `GestureConfigTest` 4/4).
+- **`v1.1` Yol Haritası Oluşturuldu (`Görev 07–11`):**
+  - `docs/PROJECT_BRIEF.md`, `docs/TASKS.md` ve `docs/tasks/07..11-*.md` dosyaları kullanıcının seçtiği 7 GUI ve üretkenlik özelliği için hazırlandı.
+- **Görev 07 (`07-kutuphane-kapak-grid-ve-klasor-renkleri.md`) tamamlandı:**
+  - `LibraryModels.kt` & `LibraryRepository.kt`: `LibraryViewMode` (`LIST`/`GRID`), 7 renkli `FolderColor` (`AMBER`, `BLUE`, `EMERALD`, `ROSE`, `VIOLET`, `TEAL`, `SLATE`), `updateFolder`/`updateFolderColor`, belge satırlarına klasör rengi aktarımı ve geriye uyumlu TSV kalıcılığı (`CPDF_LIB_V1`).
+  - `CoverThumbnailStore.kt` & `CoverThumbnailLoader.kt`: saf Kotlin disk/oran yönetimi + orphan temizliği, 6 MB LRU RAM önbelleği, `Semaphore(2)` sınırlı IO paralelliği ve `PdfRenderer` 1. sayfa %85 JPEG önbellekleme (`minSdk = 29` uyumlu).
+  - `item_library_grid_folder.xml`, `item_library_grid_doc.xml`, `item_library_entry.xml`, `activity_main.xml`, `ic_view_grid.xml`, `ic_view_list.xml`: 3:4 oranlı 1. sayfa kapak önizleme kartları, okuma ilerleme çubuğu, not rozeti (`✎ N`), klasör renk şeridi ve renk noktaları.
+  - `LibraryAdapter.kt` & `MainActivity.kt`: 2–4 sütun dinamik Grid / kompakt Liste görünüm geçişi (`SharedPreferences` kalıcı), 7 renkli klasör oluşturma/düzenleme diyaloğu, breadcrumb klasör rengi, URI relink/silme kapak senkronizasyonu ve görünüm yenilemede orphan temizliği.
+- **Doğrulama:** `./gradlew assembleDebug assembleRelease testDebugUnitTest --stacktrace` başarıyla geçti (`BUILD SUCCESSFUL in 46s`, **49/49 birim test**: `CoverThumbnailStoreTest` 2/2 + `LibraryRepositoryTest` 4/4 + `SidecarBinaryCodecTest` 5/5 + `StrokeEraserAndShapeTest` 8/8 + `GestureStateMachineTest` 13/13 + `InkCommandStackTest` 4/4 + `PdfViewportMathTest` 9/9 + `GestureConfigTest` 4/4; `lintVitalRelease` temiz).
 
 ## Çalışma Günlüğü
 
@@ -31,3 +31,4 @@
 - **2026-12-05:** **Görev 05 (Anlık hafif sidecar vektör kayıt ve gömülü PDF dışa aktarma)** tamamlandı; `SidecarBinaryCodec`, `InkSidecarRepository`, `PdfVectorExporter`, tembel yükleme ve anlık otomatik kayıt bağlandı ve 43/43 birim testle doğrulandı.
 - **2026-12-05:** **Görev 06 (Klasörlü kütüphane, son açılanlar, jest rehberi ve v1.0 APK çıkışı)** tamamlandı; `CPdf v1.0` derlendi, 46/46 test geçti ve `apkler/CPdf-v1.0.apk` üretildi.
 - **2026-12-05:** **Uygulama ikonu (`CPdf`) eklendi:** Kıvrık PDF sayfası + sarı fosforlu + el yazısı izi + S-Pen stiluslu özel vektör Adaptive Icon (`ic_launcher_background.xml`, `ic_launcher_foreground.xml`, Android 13+ Material You `ic_launcher_monochrome.xml`) ve süper-örneklenmiş tüm `mipmap-mdpi`..`xxxhdpi` WebP ikonları oluşturuldu; `./gradlew assembleDebug assembleRelease testDebugUnitTest` (46/46 test) ile doğrulanıp `apkler/CPdf-v1.0.apk` yenilendi.
+- **2026-12-05:** **`v1.1` yol haritası (`Görev 07–11`) planlandı ve Görev 07 (1. sayfa kapak önizlemeleri, Grid/Liste görünümü ve 7 renkli klasörler) tamamlandı:** `CoverThumbnailStore`, `CoverThumbnailLoader`, `LibraryAdapter` ve `MainActivity` geliştirildi; `49/49` test + release build + `lintVitalRelease` geçti.
