@@ -31,6 +31,7 @@ import com.cpdf.app.ink.InkStroke
 import com.cpdf.app.ink.PenPreset
 import com.cpdf.app.ink.PenPresets
 import com.cpdf.app.ink.ShapeType
+import com.cpdf.app.library.LibraryRepository
 import com.cpdf.app.model.EraserMode
 import com.cpdf.app.model.GestureAction
 import com.cpdf.app.model.GestureConfig
@@ -77,12 +78,16 @@ class EditorActivity : AppCompatActivity() {
     private val sidecarRepository by lazy {
         InkSidecarRepository(File(filesDir, InkSidecarRepository.SIDECAR_DIR_NAME))
     }
+    private val libraryRepository by lazy {
+        LibraryRepository(File(filesDir, LibraryRepository.LIBRARY_DIR_NAME))
+    }
     private var currentDocumentKey: String? = null
     private val savedPagesOnDisk = HashSet<Int>()
     private val loadedOrLoadingPages = HashSet<Int>()
     private var autoSaveJob: Job? = null
     private var exportJob: Job? = null
     private var pendingExportRange: ExportPageRange? = null
+    private var hasModifiedInkInSession = false
 
     private var totalPages = 0
     private var currentPageIndex = 0
@@ -265,6 +270,7 @@ class EditorActivity : AppCompatActivity() {
             }
 
             override fun onInkModified(pageIndex: Int) {
+                hasModifiedInkInSession = true
                 if (pageIndex in savedPagesOnDisk && pageIndex !in loadedOrLoadingPages) {
                     ensurePagesLoadedAround(pageIndex..pageIndex)
                 }
@@ -445,11 +451,14 @@ class EditorActivity : AppCompatActivity() {
         )
 
         val docKey = InkSidecarRepository.computeDocumentKey(session.uri.toString())
+        val requestedInitialPage = intent.getIntExtra(EXTRA_INITIAL_PAGE, -1)
+        val requestedFolderId = intent.getStringExtra(EXTRA_FOLDER_ID)
 
         documentSession = session
         tileCache = cache
         renderCoordinator = coordinator
         currentDocumentKey = docKey
+        hasModifiedInkInSession = false
         inkStore = DocumentInkStore()
         commandStack = InkCommandStack()
         savedPagesOnDisk.clear()
@@ -489,8 +498,17 @@ class EditorActivity : AppCompatActivity() {
         binding.pdfCanvasView.attachDocument(session, cache, coordinator)
 
         lifecycleScope.launch {
-            val diskPages = withContext(Dispatchers.IO) {
-                sidecarRepository.listSavedPageIndices(docKey)
+            val (diskPages, existingDoc) = withContext(Dispatchers.IO) {
+                val pages = sidecarRepository.listSavedPageIndices(docKey)
+                val existing = libraryRepository.getDocument(docKey)
+                libraryRepository.upsertOpenedDocument(
+                    uriString = session.uri.toString(),
+                    displayName = session.displayName,
+                    pageCount = session.pageCount,
+                    folderId = requestedFolderId,
+                    annotatedPageCount = pages.size
+                )
+                pages to existing
             }
             if (isFinishing || isDestroyed || currentDocumentKey != docKey) return@launch
             savedPagesOnDisk.clear()
@@ -498,11 +516,24 @@ class EditorActivity : AppCompatActivity() {
             if (diskPages.isNotEmpty() && inkStore.getDirtyPageIndices().isEmpty()) {
                 binding.tvSaveStatus.text = getString(R.string.save_status_saved)
             }
-            val initialEnd = min(1, (totalPages - 1).coerceAtLeast(0))
-            ensurePagesLoadedAround(0..initialEnd)
-            val currentIdx = binding.pdfCanvasView.getCurrentPageIndex()
-            if (currentIdx >= 0) {
-                ensurePagesLoadedAround(currentIdx..currentIdx)
+
+            val resumePage = when {
+                requestedInitialPage in 0 until totalPages -> requestedInitialPage
+                existingDoc != null && existingDoc.lastPageIndex in 0 until totalPages ->
+                    existingDoc.lastPageIndex
+                else -> 0
+            }
+            if (resumePage > 0) {
+                currentPageIndex = resumePage
+                binding.pdfCanvasView.post {
+                    if (!isFinishing && !isDestroyed && currentDocumentKey == docKey) {
+                        binding.pdfCanvasView.scrollToPage(resumePage)
+                    }
+                }
+                ensurePagesLoadedAround(resumePage..resumePage)
+            } else {
+                val initialEnd = min(1, (totalPages - 1).coerceAtLeast(0))
+                ensurePagesLoadedAround(0..initialEnd)
             }
         }
     }
@@ -582,6 +613,19 @@ class EditorActivity : AppCompatActivity() {
         savedPagesOnDisk.addAll(result.savedPages)
         savedPagesOnDisk.removeAll(result.deletedPages)
 
+        val pageIdxSnapshot = currentPageIndex
+        val totalSnapshot = totalPages
+        val annotatedSnapshot = savedPagesOnDisk.size
+        withContext(Dispatchers.IO) {
+            libraryRepository.updateReadingProgress(
+                documentKey = docKey,
+                lastPageIndex = pageIdxSnapshot,
+                pageCount = totalSnapshot,
+                annotatedPageCount = annotatedSnapshot,
+                touchedInk = true
+            )
+        }
+
         if (!isFinishing && !isDestroyed) {
             binding.tvSaveStatus.text = getString(
                 if (result.hasFailures) R.string.save_status_error else R.string.save_status_saved
@@ -593,12 +637,28 @@ class EditorActivity : AppCompatActivity() {
         autoSaveJob?.cancel()
         val docKey = currentDocumentKey ?: return
         val tasks = sidecarRepository.snapshotDirtyTasks(inkStore)
-        if (tasks.isEmpty()) return
-
+        val pageIdxSnapshot = currentPageIndex
+        val totalSnapshot = totalPages
+        val touchedInk = hasModifiedInkInSession || tasks.isNotEmpty()
         val repo = sidecarRepository
+        val libRepo = libraryRepository
+
         lifecycleScope.launch(NonCancellable) {
-            val (result, savedRevisions) = withContext(Dispatchers.IO) {
-                repo.persistTasks(docKey, tasks)
+            val (result, savedRevisions, annotatedCount) = withContext(Dispatchers.IO) {
+                val (res, revs) = if (tasks.isNotEmpty()) {
+                    repo.persistTasks(docKey, tasks)
+                } else {
+                    com.cpdf.app.storage.SaveBatchResult(emptySet(), emptySet(), emptySet()) to emptyMap()
+                }
+                val count = repo.getAnnotatedPageCount(docKey)
+                libRepo.updateReadingProgress(
+                    documentKey = docKey,
+                    lastPageIndex = pageIdxSnapshot,
+                    pageCount = totalSnapshot,
+                    annotatedPageCount = count,
+                    touchedInk = touchedInk
+                )
+                Triple(res, revs, count)
             }
             if (!isDestroyed && currentDocumentKey == docKey) {
                 for ((pageIdx, rev) in savedRevisions) {
@@ -606,9 +666,13 @@ class EditorActivity : AppCompatActivity() {
                 }
                 savedPagesOnDisk.addAll(result.savedPages)
                 savedPagesOnDisk.removeAll(result.deletedPages)
-                binding.tvSaveStatus.text = getString(
-                    if (result.hasFailures) R.string.save_status_error else R.string.save_status_saved
-                )
+                if (tasks.isNotEmpty()) {
+                    binding.tvSaveStatus.text = getString(
+                        if (result.hasFailures) R.string.save_status_error else R.string.save_status_saved
+                    )
+                } else if (annotatedCount > 0) {
+                    binding.tvSaveStatus.text = getString(R.string.save_status_saved)
+                }
             }
         }
     }
@@ -871,6 +935,9 @@ class EditorActivity : AppCompatActivity() {
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.gesture_settings_title)
             .setView(container)
+            .setNeutralButton(R.string.gesture_guide_open_button) { _, _ ->
+                openGestureGuideDialog()
+            }
             .setPositiveButton(R.string.gesture_settings_save) { _, _ ->
                 val newGraceMs = slider.value.roundToLong().coerceIn(0L, 5000L)
                 val updated = gestureConfig.copy(
@@ -883,6 +950,16 @@ class EditorActivity : AppCompatActivity() {
             }
             .setNegativeButton(R.string.editor_cancel, null)
             .show()
+    }
+
+    private fun openGestureGuideDialog() {
+        GestureGuideDialog.show(this) { updatedConfig, updatedEraserMode ->
+            gestureConfig = updatedConfig
+            activeEraserMode = updatedEraserMode
+            binding.pdfCanvasView.updateGestureConfig(updatedConfig)
+            binding.pdfCanvasView.activeEraserMode = updatedEraserMode
+            binding.favoritePensBar.setState(favoritePresets, selectedPenIndex, activeEraserMode)
+        }
     }
 
     private fun formatGraceValue(ms: Long): String {
@@ -987,16 +1064,29 @@ class EditorActivity : AppCompatActivity() {
         exportJob?.cancel()
 
         val docKey = currentDocumentKey
-        if (docKey != null) {
+        if (docKey != null && totalPages > 0) {
             val dirtyTasks = sidecarRepository.snapshotDirtyTasks(inkStore)
-            if (dirtyTasks.isNotEmpty()) {
-                val repo = sidecarRepository
-                flushScope.launch {
+            val pageIdxSnapshot = currentPageIndex
+            val totalSnapshot = totalPages
+            val touchedInk = hasModifiedInkInSession || dirtyTasks.isNotEmpty()
+            val repo = sidecarRepository
+            val libRepo = libraryRepository
+            flushScope.launch {
+                if (dirtyTasks.isNotEmpty()) {
                     repo.persistTasks(docKey, dirtyTasks)
                 }
+                val annotatedCount = repo.getAnnotatedPageCount(docKey)
+                libRepo.updateReadingProgress(
+                    documentKey = docKey,
+                    lastPageIndex = pageIdxSnapshot,
+                    pageCount = totalSnapshot,
+                    annotatedPageCount = annotatedCount,
+                    touchedInk = touchedInk
+                )
             }
         }
         currentDocumentKey = null
+        hasModifiedInkInSession = false
         savedPagesOnDisk.clear()
         loadedOrLoadingPages.clear()
 
@@ -1024,6 +1114,8 @@ class EditorActivity : AppCompatActivity() {
 
     companion object {
         private const val EXTRA_PDF_URI = "extra_pdf_uri"
+        private const val EXTRA_INITIAL_PAGE = "extra_initial_page"
+        private const val EXTRA_FOLDER_ID = "extra_folder_id"
         private const val PREFS_NAME = "cpdf_prefs"
         private const val KEY_DRAW_GRACE_MS = "draw_grace_window_ms"
         private const val KEY_STYLUS_DIRECT = "stylus_direct_write"
@@ -1038,10 +1130,21 @@ class EditorActivity : AppCompatActivity() {
 
         private val flushScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-        fun createIntent(context: Context, pdfUri: Uri): Intent {
+        fun createIntent(
+            context: Context,
+            pdfUri: Uri,
+            initialPage: Int = -1,
+            folderId: String? = null
+        ): Intent {
             return Intent(context, EditorActivity::class.java).apply {
                 data = pdfUri
                 putExtra(EXTRA_PDF_URI, pdfUri.toString())
+                if (initialPage >= 0) {
+                    putExtra(EXTRA_INITIAL_PAGE, initialPage)
+                }
+                if (!folderId.isNullOrBlank()) {
+                    putExtra(EXTRA_FOLDER_ID, folderId)
+                }
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         }

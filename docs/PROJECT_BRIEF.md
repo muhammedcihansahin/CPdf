@@ -2,9 +2,9 @@
 
 ## Proje Durumu
 
-- **Durum:** `Aktif Geliştirme — CPdf (v1.0 Yol Haritası)`
+- **Durum:** `v1.0 Tamamlandı (apkler/CPdf-v1.0.apk)`
 - **Amaç:** Samsung Notes benzeri, çok büyük boyutlu ve çok sayfalı PDF dosyalarında bile kasmadan çalışan, özel jest (gesture) ve S-Pen/Stylus destekli yüksek performanslı Android PDF okuma, yazma ve çizim uygulaması.
-- **Mevcut Aşama:** Tüm tasarım ve mimari kararları kullanıcıyla netleştirildi; 6 görevlik yol haritası (`docs/TASKS.md`) oluşturuldu.
+- **Mevcut Aşama:** 6 görevlik `v1.0` yol haritasının tamamı bitirildi, 46/46 birim test geçti ve `apkler/CPdf-v1.0.apk` yayınlandı.
 
 ## Teknik Altyapı (CPdf)
 
@@ -76,3 +76,4 @@ Samsung Notes benzeri yüksek performanslı Android PDF okuma, yazma ve çizim u
 | 2026-12-05 | Yeni projeler için GitHub repo, `apkler/` (Android) / `exeler/` (Windows + önceki sürümü kaldırmayı soran `setup.exe`) sürüm klasörleri ve uygulama içi sürüm gösterimi kuralları eklendi; ana dizinde `apkler/` klasörü oluşturuldu. | Buluttan kesintisiz devam etmek, her sürümün (`v1.0`, `v1.1`...) güncel kurulum/APK çıktısını tek yerde saklamak ve uygulama içinde sürümü görünür kılmak. |
 | 2026-12-05 | CPdf projesi başlatıldı: Samsung Notes benzeri büyük PDF destekli çizim uygulaması, performans odaklı dil/mimari serbestisi ve özel tek/çift/üçlü dokunuş-sürükle jest kuralları kaydedildi. | Kullanıcının ilk proje tanımı ve alışılmışın dışında hızlı parmak jesti odaklı kullanım hedefi. |
 | 2026-12-05 | Tüm mimari ve UX kararları kullanıcıyla netleştirildi (Kotlin + Native Canvas + `PdfRenderer`/Tile+LRU, 0.8 sn devamlı yazım penceresi, 2/3 parmak Undo/Redo + Pinch, S-Pen doğrudan yazım, 3 kalem + favori çubuk + çizgi/alan silgisi + şekil düzeltme, klasörlü kütüphane + sidecar/PDF dışa aktarma) ve 6 görevlik yol haritası oluşturuldu. | Büyük PDF dosyalarında maksimum performans sağlamak ve kullanıcıya özel parmak/S-Pen jest akışını aşamalı, doğrulanabilir dikey dilimlerle hayata geçirmek. |
+| 2026-12-05 | `CPdf v1.0` sürümü tamamlandı: 6 dikey görev paketi, 46/46 birim test ve `apkler/CPdf-v1.0.apk` üretildi. | Tüm temel özellikler (büyük PDF motoru, özel parmak/S-Pen jestleri, kalem/silgi/şekil, sidecar/PDF dışa aktarma ve klasörlü kütüphane) doğrulanmış v1.0 çıkışına ulaştı. |

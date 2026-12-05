@@ -174,6 +174,40 @@ class InkSidecarRepository(private val rootDir: File) {
         }
     }
 
+    fun migrateDocumentSidecars(oldDocumentKey: String, newDocumentKey: String): Boolean {
+        if (oldDocumentKey == newDocumentKey) return true
+        synchronized(ioLock) {
+            val oldDir = getDocumentDir(oldDocumentKey)
+            if (!oldDir.isDirectory) return true
+            val files = oldDir.listFiles() ?: return true
+            val newDir = getDocumentDir(newDocumentKey)
+            if (!newDir.exists() && !newDir.mkdirs()) return false
+
+            var allOk = true
+            for (file in files) {
+                if (!file.isFile || !file.name.endsWith(PAGE_FILE_SUFFIX)) continue
+                val dst = File(newDir, file.name)
+                if (!dst.exists()) {
+                    val moved = file.renameTo(dst)
+                    if (!moved) {
+                        val copied = try {
+                            file.copyTo(dst, overwrite = false)
+                            file.delete()
+                            true
+                        } catch (_: IOException) {
+                            false
+                        }
+                        if (!copied) allOk = false
+                    }
+                } else {
+                    file.delete()
+                }
+            }
+            cleanupEmptyDocDir(oldDir)
+            return allOk
+        }
+    }
+
     private fun cleanupEmptyDocDir(docDir: File) {
         if (!docDir.isDirectory) return
         val remaining = docDir.listFiles()

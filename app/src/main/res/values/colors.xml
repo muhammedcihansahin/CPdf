@@ -43,4 +43,11 @@
     <color name="cpdf_eraser_chip_text">#B91C1C</color>
     <color name="cpdf_eraser_area_bg">#DBEAFE</color>
     <color name="cpdf_eraser_area_text">#1D4ED8</color>
+
+    <color name="cpdf_folder_badge_bg">#FEF3C7</color>
+    <color name="cpdf_folder_badge_fg">#D97706</color>
+    <color name="cpdf_pdf_badge_bg">#DBEAFE</color>
+    <color name="cpdf_pdf_badge_fg">#2563EB</color>
+    <color name="cpdf_guide_badge_bg">#EEF2FF</color>
+    <color name="cpdf_guide_badge_fg">#3730A3</color>
 </resources>

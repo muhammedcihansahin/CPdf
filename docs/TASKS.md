@@ -26,4 +26,4 @@ Aşağıdaki 6 dikey görev paketi, `CPdf` uygulamasını yüksek performanslı 
 | 03 | Özel jest durum makinesi, 0.8 sn devamlı yazım, S-Pen ve temel mürekkep | `[x]` | `02` | [03-ozel-jest-ve-stylus-motoru.md](tasks/03-ozel-jest-ve-stylus-motoru.md) |
 | 04 | Kalem çeşitleri, favori çubuğu, çift modlu silgi ve şekil düzeltme | `[x]` | `03` | [04-kalemler-silgiler-ve-sekil-duzeltme.md](tasks/04-kalemler-silgiler-ve-sekil-duzeltme.md) |
 | 05 | Anlık hafif sidecar vektör kayıt ve gömülü PDF dışa aktarma | `[x]` | `04` | [05-anlik-sidecar-kayit-ve-pdf-disa-aktarma.md](tasks/05-anlik-sidecar-kayit-ve-pdf-disa-aktarma.md) |
-| 06 | Klasörlü kütüphane, son açılanlar, jest rehberi ve `v1.0` APK çıkışı | `[ ]` | `05` | [06-kutuphane-klasorler-ve-v1-surum.md](tasks/06-kutuphane-klasorler-ve-v1-surum.md) |
+| 06 | Klasörlü kütüphane, son açılanlar, jest rehberi ve `v1.0` APK çıkışı | `[x]` | `05` | [06-kutuphane-klasorler-ve-v1-surum.md](tasks/06-kutuphane-klasorler-ve-v1-surum.md) |
