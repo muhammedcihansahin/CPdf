@@ -57,6 +57,16 @@
             android:src="@drawable/ic_tune"
             app:tint="?android:attr/textColorPrimary" />
 
+        <ImageButton
+            android:id="@+id/btnLassoToggle"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/pen_bar_lasso_cd"
+            android:padding="7dp"
+            android:src="@drawable/ic_lasso"
+            app:tint="?android:attr/textColorPrimary" />
+
         <View
             android:id="@+id/dividerEraser"
             android:layout_width="1dp"

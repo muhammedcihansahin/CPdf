@@ -1,22 +1,21 @@
 # Proje İlerleme Durumu
 
-- **Güncel Durum:** `v1.1 Geliştirme — Görev 09 Tamamlandı (Sıradaki: Görev 10)`
-- **Aktif Görev Dosyası:** `docs/tasks/10-kement-lasso-secim-ve-duzenleme-araci.md`
+- **Güncel Durum:** `v1.1 Geliştirme — Görev 10 Tamamlandı (Sıradaki: Görev 11)`
+- **Aktif Görev Dosyası:** `docs/tasks/11-not-sayfalari-cpink-yedek-ve-v1-1-surum.md`
 - **Son Güncelleme:** `2026-12-05`
 
 ## Sıradaki Adım (`"haydi devam"` için)
 
-- `docs/TASKS.md` içindeki `v1.1` yol haritasının 4. paketi olan **Görev 10 (`10-kement-lasso-secim-ve-duzenleme-araci.md`)** dosyasını açıp Kement (Lasso) seçim, taşıma, boyutlandırma, renk/kalınlık değiştirme ve kopyalama-yapıştırma aracını geliştir.
+- `docs/TASKS.md` içindeki `v1.1` yol haritasının 5. ve son paketi olan **Görev 11 (`11-not-sayfalari-cpink-yedek-ve-v1-1-surum.md`)** dosyasını açıp sayfalar arasına not sayfası ekleme, `.cpink` yedek paketi ve `v1.1` APK çıkışını geliştir.
 
 ## Son Tamamlanan İşlem
 
-- **Görev 09 (`09-sayfa-izgarasi-yer-imleri-ve-notlu-filtre.md`) tamamlandı:**
-  - `InkSidecarRepository.kt`: Belge bazlı kalıcı yer imleri (`bookmarks.v1`, atomik yazım, boşaldığında dosya temizliği ve URI yeniden bağlama sırasında `.cpink` + `bookmarks.v1` birlikte taşıma).
-  - `PageNavigatorModels.kt`: Bellek + disk notlu sayfa birleştirme (`resolveEffectiveAnnotatedPages`) ve `ALL` / `BOOKMARKED` / `ANNOTATED` sayfa filtreleme mantığı.
-  - `PdfDocumentSession.kt` & `PageThumbnailLoader.kt`: `ARGB_8888` düşük bellekli küçük resim üretimi (`maxEdgePx = 220`), 4 MB LRU RAM önbelleği + `PdfTileCache` anında yeniden kullanımı + `Semaphore(1)` seri arka plan render.
-  - `PageThumbnailAdapter.kt`, `PageNavigatorSheet.kt`, `sheet_page_navigator.xml`, `item_page_thumbnail.xml`: Ekran boyutuna duyarlı 3–5 sütunlu sayfa önizleme ızgarası, okuma filtresi uyumlu önizleme, not rozeti (`✎`), aktif sayfa vurgusu, filtre çipleri (`Tümü / Yer İmleri / Notlu`) ve kapanışta bellek/coroutine temizliği.
-  - `EditorActivity.kt` & `activity_editor.xml` + yeni ikonlar (`ic_pages_grid`, `ic_bookmark_filled`, `ic_bookmark_outline`): Alt sayfa hapından tek dokunuşla ızgara açma, yanında hızlı yıldız yer imi düğmesi ve taşma menüsü entegrasyonu.
-- **Doğrulama:** `./gradlew assembleDebug assembleRelease testDebugUnitTest --stacktrace` başarıyla geçti (`BUILD SUCCESSFUL in 58s`, **56/56 birim test**: `PageNavigatorAndBookmarksTest` 2/2 + `ReadingFilterTest` 3/3 + `PdfViewportMathTest` 11/11 + `CoverThumbnailStoreTest` 2/2 + `LibraryRepositoryTest` 4/4 + `SidecarBinaryCodecTest` 5/5 + `StrokeEraserAndShapeTest` 8/8 + `GestureStateMachineTest` 13/13 + `InkCommandStackTest` 4/4 + `GestureConfigTest` 4/4; `lintVitalRelease` temiz).
+- **Görev 10 (`10-kement-lasso-secim-ve-duzenleme-araci.md`) tamamlandı:**
+  - `LassoTool.kt`: Ray-casting (`isPointInPolygon`), dokunma toleranslı kement seçimi (`findStrokesInLasso`), bounding-box hesaplama (`StrokeBounds`, `LassoSelection`), belge içi pano (`InkClipboard`), taşıma/ölçekleme/döndürme/renk-kalınlık güncelleme/yapıştırma klonlama (`LassoTransformer`) ve `InkCommand.PageSnapshotDelta` üzerinden **Undo/Redo** uyumlu `LassoCommandHelper` eklendi.
+  - `PdfCanvasView.kt`: Kement modu (`lassoModeEnabled`), ayırmasız canlı dönüşüm önizlemesi, kesik çizgili kement izi + döndürülmüş seçim dörtgeni + 4 köşe/üst döndürme tutamacı (`drawPageLassoOverlay`), kement modundayken 2/3 parmak hareketlerinin `TouchRouter` üzerinden akıcı çalışması için çoklu dokunuş yönlendirmesi ve kopyala/yapıştır/sil/renk/kalınlık eylemleri eklendi.
+  - `FavoritePensBarView.kt`, `view_favorite_pens_bar.xml`, `EditorActivity.kt`, `activity_editor.xml`, `strings.xml` ve 6 yeni vektör ikon (`ic_lasso`, `ic_palette`, `ic_line_weight`, `ic_copy`, `ic_paste`, `ic_delete`): Favori kalem çubuğuna Kement düğmesi, yüzen `cardLassoActions` aksiyon çubuğu, palet renk seçici (`showLassoColorDialog`) ve kalınlık kaydırıcısı (`showLassoWidthDialog`) eklendi.
+  - `LassoToolTest.kt`: Poligon içi test, kement/dokunma seçimi, taşıma/ölçekleme/döndürme/renk-kalınlık güncelleme, yapıştırma klonlama ve Undo/Redo akışını doğrulayan 3 yeni birim testi eklendi.
+- **Doğrulama:** `./gradlew assembleDebug assembleRelease testDebugUnitTest --stacktrace` başarıyla geçti (`BUILD SUCCESSFUL in 40s`, **59/59 birim test**: `LassoToolTest` 3/3 + `PageNavigatorAndBookmarksTest` 2/2 + `ReadingFilterTest` 3/3 + `PdfViewportMathTest` 11/11 + `CoverThumbnailStoreTest` 2/2 + `LibraryRepositoryTest` 4/4 + `SidecarBinaryCodecTest` 5/5 + `StrokeEraserAndShapeTest` 8/8 + `GestureStateMachineTest` 13/13 + `InkCommandStackTest` 4/4 + `GestureConfigTest` 4/4; `lintVitalRelease` temiz).
 
 ## Çalışma Günlüğü
 
@@ -33,3 +32,4 @@
 - **2026-12-05:** **`v1.1` yol haritası (`Görev 07–11`) planlandı ve Görev 07 (1. sayfa kapak önizlemeleri, Grid/Liste görünümü ve 7 renkli klasörler) tamamlandı:** `CoverThumbnailStore`, `CoverThumbnailLoader`, `LibraryAdapter` ve `MainActivity` geliştirildi; `49/49` test + release build + `lintVitalRelease` geçti.
 - **2026-12-05:** **Görev 08 (Tam ekran modu, sağ kenar hızlı sayfa sürgüsü, yatay genişlik kilidi ve Normal/Gece/Sepya okuma filtreleri) tamamlandı:** `ReadingFilter`, `FastPageScrubberView`, `PdfCanvasView` ve `EditorActivity` güncellendi; `54/54` birim test + release build + `lintVitalRelease` geçti.
 - **2026-12-05:** **Görev 09 (Sayfa küçük resim ızgarası, kalıcı yer imleri ve "Sadece Notlu Sayfalar" filtresi) tamamlandı:** `PageNavigatorSheet`, `PageThumbnailLoader`, `PageThumbnailAdapter` ve `InkSidecarRepository` yer imi katmanı eklendi; `56/56` birim test + release build + `lintVitalRelease` geçti.
+- **2026-12-05:** **Görev 10 (Kement / Lasso seçim, taşıma, boyutlandırma, döndürme, renk/kalınlık güncelleme ve sayfa arası kopyala/yapıştır aracı) tamamlandı:** `LassoTool`, `LassoToolTest`, `PdfCanvasView`, `FavoritePensBarView`, `EditorActivity` ve araç çubuğu arayüzleri güncellendi; `59/59` birim test + release build + `lintVitalRelease` geçti.

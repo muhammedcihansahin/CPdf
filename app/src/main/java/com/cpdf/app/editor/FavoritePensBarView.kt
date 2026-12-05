@@ -31,6 +31,7 @@ class FavoritePensBarView @JvmOverloads constructor(
         fun onEraserModeToggled(newMode: EraserMode)
         fun onOpenSettingsRequested()
         fun onCollapseToggled(collapsed: Boolean) {}
+        fun onLassoModeToggled(enabled: Boolean) {}
     }
 
     var listener: Listener? = null
@@ -42,6 +43,7 @@ class FavoritePensBarView @JvmOverloads constructor(
     private var selectedIndex: Int = 0
     private var eraserMode: EraserMode = EraserMode.STROKE
     private var isCollapsed: Boolean = false
+    private var isLassoActive: Boolean = false
 
     private val primaryColor = ContextCompat.getColor(context, R.color.cpdf_primary)
 
@@ -52,6 +54,11 @@ class FavoritePensBarView @JvmOverloads constructor(
         }
         binding.btnOpenPenSettings.setOnClickListener {
             listener?.onOpenSettingsRequested()
+        }
+        binding.btnLassoToggle.setOnClickListener {
+            isLassoActive = !isLassoActive
+            renderLassoButton()
+            listener?.onLassoModeToggled(isLassoActive)
         }
         binding.btnEraserToggle.setOnClickListener {
             val nextMode = if (eraserMode == EraserMode.STROKE) {
@@ -85,6 +92,12 @@ class FavoritePensBarView @JvmOverloads constructor(
 
     fun isBarCollapsed(): Boolean = isCollapsed
 
+    fun setLassoActive(active: Boolean) {
+        if (isLassoActive == active) return
+        isLassoActive = active
+        renderLassoButton()
+    }
+
     private fun renderBar() {
         val cardLp = binding.dockCard.layoutParams as LayoutParams
         if (isCollapsed) {
@@ -97,6 +110,7 @@ class FavoritePensBarView @JvmOverloads constructor(
                 }
             binding.btnToggleCollapse.rotation = 180f
             binding.btnOpenPenSettings.visibility = View.GONE
+            binding.btnLassoToggle.visibility = View.GONE
             binding.dividerEraser.visibility = View.GONE
             binding.btnEraserToggle.visibility = View.GONE
         } else {
@@ -109,13 +123,41 @@ class FavoritePensBarView @JvmOverloads constructor(
                 }
             binding.btnToggleCollapse.rotation = 0f
             binding.btnOpenPenSettings.visibility = View.VISIBLE
+            binding.btnLassoToggle.visibility = View.VISIBLE
             binding.dividerEraser.visibility = View.VISIBLE
             binding.btnEraserToggle.visibility = View.VISIBLE
         }
         binding.dockCard.layoutParams = cardLp
 
         renderPenSlots()
+        renderLassoButton()
         renderEraserPill()
+    }
+
+    private fun renderLassoButton() {
+        if (isLassoActive) {
+            binding.btnLassoToggle.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(primaryColor)
+            }
+            binding.btnLassoToggle.setColorFilter(Color.WHITE)
+        } else {
+            binding.btnLassoToggle.setBackgroundResource(0)
+            binding.btnLassoToggle.setColorFilter(resolveAttrColor(android.R.attr.textColorPrimary))
+        }
+    }
+
+    private fun resolveAttrColor(attrRes: Int): Int {
+        val typedValue = android.util.TypedValue()
+        return if (context.theme.resolveAttribute(attrRes, typedValue, true)) {
+            if (typedValue.resourceId != 0) {
+                ContextCompat.getColor(context, typedValue.resourceId)
+            } else {
+                typedValue.data
+            }
+        } else {
+            0xFF0F172A.toInt()
+        }
     }
 
     private fun renderPenSlots() {
@@ -144,6 +186,13 @@ class FavoritePensBarView @JvmOverloads constructor(
                     if (isCollapsed) {
                         setCollapsed(false)
                         listener?.onCollapseToggled(false)
+                    } else if (isLassoActive) {
+                        isLassoActive = false
+                        renderLassoButton()
+                        selectedIndex = index
+                        renderPenSlots()
+                        listener?.onPenPresetSelected(index, preset)
+                        listener?.onLassoModeToggled(false)
                     } else if (index == selectedIndex) {
                         listener?.onEditPenPresetRequested(index, preset)
                     } else {

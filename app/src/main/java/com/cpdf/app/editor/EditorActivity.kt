@@ -2,14 +2,17 @@ package com.cpdf.app.editor
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.DocumentsContract
 import android.text.InputType
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.RadioButton
@@ -85,6 +88,9 @@ class EditorActivity : AppCompatActivity() {
     private var readingFilterMode: ReadingFilterMode = ReadingFilterMode.NORMAL
     private var fitToWidthLocked: Boolean = false
     private var isFullscreen: Boolean = false
+    private var lassoActive: Boolean = false
+    private var lassoSelectedCount: Int = 0
+    private var lassoHasClipboard: Boolean = false
     private var lastSystemBarsInsets: Insets = Insets.NONE
 
     private val fullscreenBackCallback = object : OnBackPressedCallback(false) {
@@ -204,6 +210,49 @@ class EditorActivity : AppCompatActivity() {
         }
         binding.cardModeIndicator.setOnClickListener { showGestureSettingsDialog() }
 
+        binding.btnLassoColor.setOnClickListener { showLassoColorDialog() }
+        binding.btnLassoWidth.setOnClickListener { showLassoWidthDialog() }
+        binding.btnLassoCopy.setOnClickListener {
+            val copied = binding.pdfCanvasView.copyLassoSelection()
+            if (copied > 0) {
+                showTransientPillNotice(
+                    message = getString(R.string.lasso_copied_format, copied),
+                    bgRes = R.color.cpdf_mode_draw_bg,
+                    textRes = R.color.cpdf_mode_draw_text,
+                    durationMs = SHAPE_NOTICE_DURATION_MS
+                )
+            }
+        }
+        binding.btnLassoPaste.setOnClickListener {
+            val pasted = binding.pdfCanvasView.pasteLassoClipboard()
+            if (pasted > 0) {
+                showTransientPillNotice(
+                    message = getString(R.string.lasso_pasted_format, pasted),
+                    bgRes = R.color.cpdf_mode_draw_bg,
+                    textRes = R.color.cpdf_mode_draw_text,
+                    durationMs = SHAPE_NOTICE_DURATION_MS
+                )
+            }
+        }
+        binding.btnLassoDelete.setOnClickListener {
+            val deleted = binding.pdfCanvasView.deleteLassoSelection()
+            if (deleted > 0) {
+                showTransientPillNotice(
+                    message = getString(R.string.lasso_deleted_format, deleted),
+                    bgRes = R.color.cpdf_mode_erase_bg,
+                    textRes = R.color.cpdf_mode_erase_text,
+                    durationMs = SHAPE_NOTICE_DURATION_MS
+                )
+            }
+        }
+        binding.btnLassoDone.setOnClickListener {
+            if (lassoSelectedCount > 0) {
+                binding.pdfCanvasView.clearLassoSelection()
+            } else {
+                binding.pdfCanvasView.lassoModeEnabled = false
+            }
+        }
+
         binding.fastPageScrubber.listener = object : FastPageScrubberView.Listener {
             override fun onScrubFraction(fraction: Float) {
                 binding.pdfCanvasView.scrollToFraction(fraction)
@@ -236,6 +285,10 @@ class EditorActivity : AppCompatActivity() {
                     .edit()
                     .putBoolean(KEY_PEN_BAR_COLLAPSED, collapsed)
                     .apply()
+            }
+
+            override fun onLassoModeToggled(enabled: Boolean) {
+                binding.pdfCanvasView.lassoModeEnabled = enabled
             }
         }
 
@@ -330,6 +383,21 @@ class EditorActivity : AppCompatActivity() {
                     ensurePagesLoadedAround(pageIndex..pageIndex)
                 }
                 scheduleAutoSave()
+            }
+
+            override fun onLassoStateChanged(
+                active: Boolean,
+                selectedCount: Int,
+                hasClipboard: Boolean
+            ) {
+                lassoActive = active
+                lassoSelectedCount = selectedCount
+                lassoHasClipboard = hasClipboard
+                binding.favoritePensBar.setLassoActive(active)
+                updateLassoActionBarUi()
+                if (!showingTransientNotice) {
+                    renderModePill(lastModeAction, lastModeIsStylus, lastModeGraceRemainingMs)
+                }
             }
         }
     }
@@ -445,9 +513,19 @@ class EditorActivity : AppCompatActivity() {
             }
             GestureAction.IDLE,
             GestureAction.PAN_SCROLL -> {
-                text = getString(R.string.editor_mode_scroll)
-                bgColorRes = R.color.cpdf_mode_scroll_bg
-                textColorRes = R.color.cpdf_mode_scroll_text
+                if (action == GestureAction.IDLE && lassoActive) {
+                    text = if (lassoSelectedCount > 0) {
+                        getString(R.string.editor_mode_lasso_selected_format, lassoSelectedCount)
+                    } else {
+                        getString(R.string.editor_mode_lasso)
+                    }
+                    bgColorRes = R.color.cpdf_mode_draw_bg
+                    textColorRes = R.color.cpdf_mode_draw_text
+                } else {
+                    text = getString(R.string.editor_mode_scroll)
+                    bgColorRes = R.color.cpdf_mode_scroll_bg
+                    textColorRes = R.color.cpdf_mode_scroll_text
+                }
             }
         }
 
@@ -457,7 +535,8 @@ class EditorActivity : AppCompatActivity() {
         if (documentSession != null) {
             binding.cardModeIndicator.visibility = if (isFullscreen &&
                 !showingTransientNotice &&
-                action == GestureAction.IDLE
+                action == GestureAction.IDLE &&
+                !lassoActive
             ) {
                 View.GONE
             } else {
@@ -928,6 +1007,7 @@ class EditorActivity : AppCompatActivity() {
         binding.fastPageScrubber.hideImmediately()
         binding.btnExitFullscreen.visibility = View.GONE
         binding.cardModeIndicator.visibility = View.GONE
+        binding.cardLassoActions.visibility = View.GONE
         binding.favoritePensBar.visibility = View.GONE
         binding.bottomControls.visibility = View.GONE
     }
@@ -943,6 +1023,7 @@ class EditorActivity : AppCompatActivity() {
         binding.fastPageScrubber.hideImmediately()
         binding.btnExitFullscreen.visibility = View.GONE
         binding.cardModeIndicator.visibility = View.GONE
+        binding.cardLassoActions.visibility = View.GONE
         binding.favoritePensBar.visibility = View.GONE
         binding.bottomControls.visibility = View.GONE
         binding.errorContainer.visibility = View.VISIBLE
@@ -1335,6 +1416,7 @@ class EditorActivity : AppCompatActivity() {
             binding.topBar.visibility = View.VISIBLE
             binding.btnExitFullscreen.visibility = View.GONE
             binding.cardModeIndicator.visibility = View.GONE
+            binding.cardLassoActions.visibility = View.GONE
             binding.favoritePensBar.visibility = View.GONE
             binding.bottomControls.visibility = View.GONE
             binding.fastPageScrubber.visibility = View.GONE
@@ -1354,6 +1436,109 @@ class EditorActivity : AppCompatActivity() {
         } else {
             View.VISIBLE
         }
+        updateLassoActionBarUi()
+    }
+
+    private fun updateLassoActionBarUi() {
+        val shouldShow = documentSession != null &&
+            !isFullscreen &&
+            lassoActive &&
+            (lassoSelectedCount > 0 || lassoHasClipboard)
+        if (!shouldShow) {
+            binding.cardLassoActions.visibility = View.GONE
+            return
+        }
+
+        binding.cardLassoActions.visibility = View.VISIBLE
+        val hasSelection = lassoSelectedCount > 0
+        binding.btnLassoColor.visibility = if (hasSelection) View.VISIBLE else View.GONE
+        binding.btnLassoWidth.visibility = if (hasSelection) View.VISIBLE else View.GONE
+        binding.btnLassoCopy.visibility = if (hasSelection) View.VISIBLE else View.GONE
+        binding.btnLassoDelete.visibility = if (hasSelection) View.VISIBLE else View.GONE
+        binding.btnLassoPaste.visibility = if (lassoHasClipboard) View.VISIBLE else View.GONE
+        binding.btnLassoDone.visibility = View.VISIBLE
+    }
+
+    private fun showLassoColorDialog() {
+        if (lassoSelectedCount <= 0) return
+        val dp = resources.displayMetrics.density
+        val colors = PenPresets.PALETTE_COLORS
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding((20 * dp).roundToInt(), (16 * dp).roundToInt(), (20 * dp).roundToInt(), (16 * dp).roundToInt())
+        }
+        val sizePx = (40 * dp).roundToInt()
+        val gapPx = (10 * dp).roundToInt()
+
+        lateinit var dialog: androidx.appcompat.app.AlertDialog
+        for (i in colors.indices) {
+            val col = colors[i]
+            val swatch = View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(sizePx, sizePx).apply {
+                    if (i < colors.lastIndex) marginEnd = gapPx
+                }
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(col)
+                    setStroke((1.5f * dp).roundToInt(), 0x33000000)
+                }
+                setOnClickListener {
+                    binding.pdfCanvasView.recolorLassoSelection(col)
+                    dialog.dismiss()
+                }
+            }
+            row.addView(swatch)
+        }
+
+        val scroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(row)
+        }
+
+        dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.lasso_color_dialog_title)
+            .setView(scroll)
+            .setNegativeButton(R.string.editor_cancel, null)
+            .show()
+    }
+
+    private fun showLassoWidthDialog() {
+        if (lassoSelectedCount <= 0) return
+        val dp = resources.displayMetrics.density
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val padH = (24 * dp).roundToInt()
+            val padV = (16 * dp).roundToInt()
+            setPadding(padH, padV, padH, (8 * dp).roundToInt())
+        }
+        var currentWidthPt = favoritePresets.getOrNull(selectedPenIndex)?.widthPt?.coerceIn(1f, 24f) ?: 2.5f
+        val valueLabel = TextView(this).apply {
+            textSize = 15f
+            text = getString(R.string.pen_settings_width_format, currentWidthPt)
+        }
+        val slider = Slider(this).apply {
+            valueFrom = 1.0f
+            valueTo = 24.0f
+            stepSize = 0.5f
+            value = ((currentWidthPt * 2f).roundToInt() / 2f).coerceIn(1.0f, 24.0f)
+            labelBehavior = LabelFormatter.LABEL_GONE
+            addOnChangeListener { _, v, _ ->
+                currentWidthPt = v
+                valueLabel.text = getString(R.string.pen_settings_width_format, v)
+            }
+        }
+        container.addView(valueLabel)
+        container.addView(slider)
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.lasso_width_dialog_title)
+            .setView(container)
+            .setPositiveButton(R.string.lasso_apply_button) { _, _ ->
+                binding.pdfCanvasView.restyleLassoSelectionWidth(currentWidthPt)
+            }
+            .setNegativeButton(R.string.editor_cancel, null)
+            .show()
     }
 
     private fun resolveAttrColor(attrRes: Int): Int {

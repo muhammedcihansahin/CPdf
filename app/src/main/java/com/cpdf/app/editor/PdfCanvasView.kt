@@ -8,7 +8,9 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.DashPathEffect
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.util.AttributeSet
@@ -21,14 +23,20 @@ import com.cpdf.app.R
 import com.cpdf.app.gesture.TouchCallbacks
 import com.cpdf.app.gesture.TouchRouter
 import com.cpdf.app.ink.DocumentInkStore
+import com.cpdf.app.ink.InkClipboard
 import com.cpdf.app.ink.InkCommand
 import com.cpdf.app.ink.InkCommandStack
 import com.cpdf.app.ink.InkStroke
 import com.cpdf.app.ink.InkStrokeBuffer
+import com.cpdf.app.ink.LassoCommandHelper
+import com.cpdf.app.ink.LassoGeometry
+import com.cpdf.app.ink.LassoSelection
+import com.cpdf.app.ink.LassoTransformer
 import com.cpdf.app.ink.PenPreset
 import com.cpdf.app.ink.PenRenderer
 import com.cpdf.app.ink.ShapeRecognizer
 import com.cpdf.app.ink.ShapeType
+import com.cpdf.app.ink.StrokeBounds
 import com.cpdf.app.ink.StrokeEraser
 import com.cpdf.app.model.EraserMode
 import com.cpdf.app.model.GestureAction
@@ -45,10 +53,12 @@ import com.cpdf.app.pdf.ReadingFilterMatrix
 import com.cpdf.app.pdf.ReadingFilterMode
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 class PdfCanvasView @JvmOverloads constructor(
     context: Context,
@@ -76,6 +86,7 @@ class PdfCanvasView @JvmOverloads constructor(
         fun onShapeSnapped(shapeType: ShapeType) {}
         fun onVisiblePagesChanged(visibleRange: IntRange) {}
         fun onInkModified(pageIndex: Int) {}
+        fun onLassoStateChanged(active: Boolean, selectedCount: Int, hasClipboard: Boolean) {}
     }
 
     var viewportListener: ViewportListener? = null
@@ -137,6 +148,19 @@ class PdfCanvasView @JvmOverloads constructor(
             }
         }
 
+    var lassoModeEnabled: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (!value) {
+                resetLassoDragOnly()
+                activeSelection = null
+                lassoMultiTouchBypass = false
+            }
+            notifyLassoStateChanged()
+            invalidate()
+        }
+
     private var session: PdfDocumentSession? = null
     private var tileCache: PdfTileCache? = null
     private var renderCoordinator: PdfRenderCoordinator? = null
@@ -178,6 +202,33 @@ class PdfCanvasView @JvmOverloads constructor(
     private val eraseBeforeSnapshots = HashMap<Int, List<InkStroke>>(4)
     private val removedIdsTemp = ArrayList<Long>(16)
 
+    private enum class LassoDragMode {
+        NONE,
+        DRAWING_LOOP,
+        MOVING,
+        SCALING,
+        ROTATING
+    }
+
+    private var activeSelection: LassoSelection? = null
+    private var clipboard: InkClipboard? = null
+    private var lassoDragMode = LassoDragMode.NONE
+    private var lassoMultiTouchBypass = false
+    private var lassoPageIndex = -1
+    private var lassoPolyX = FloatArray(256)
+    private var lassoPolyY = FloatArray(256)
+    private var lassoPolyCount = 0
+    private var lassoMovedDuringDown = false
+    private var lassoStartScreenX = 0f
+    private var lassoStartScreenY = 0f
+    private var liveDxPt = 0f
+    private var liveDyPt = 0f
+    private var liveScale = 1f
+    private var liveRotRad = 0f
+    private var dragStartPivotAngleRad = 0f
+    private var dragStartPivotDistPt = 1f
+    private val lassoQuadTemp = FloatArray(10)
+
     private var isErasing = false
     private var eraserScreenX = 0f
     private var eraserScreenY = 0f
@@ -188,6 +239,35 @@ class PdfCanvasView @JvmOverloads constructor(
     private val pageRectF = RectF()
     private val tileDstRectF = RectF()
     private val srcRect = Rect()
+    private val lassoDrawPath = Path()
+    private val primaryAccentColor = ContextCompat.getColor(context, R.color.cpdf_primary)
+    private val lassoStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = primaryAccentColor
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        strokeWidth = 2f * density
+        pathEffect = DashPathEffect(floatArrayOf(10f * density, 7f * density), 0f)
+    }
+    private val selectionFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = (primaryAccentColor and 0x00FFFFFF) or 0x1A000000
+    }
+    private val selectionBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.6f * density
+        color = primaryAccentColor
+        pathEffect = DashPathEffect(floatArrayOf(8f * density, 6f * density), 0f)
+    }
+    private val handleFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.WHITE
+    }
+    private val handleStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f * density
+        color = primaryAccentColor
+    }
     private val defaultBackdropColor = ContextCompat.getColor(context, R.color.cpdf_canvas_backdrop)
     private val defaultBorderColor = ContextCompat.getColor(context, R.color.cpdf_page_border)
     private var activeBackdropColor = defaultBackdropColor
@@ -455,11 +535,14 @@ class PdfCanvasView @JvmOverloads constructor(
         removeCallbacks(shapeHoldRunnable)
         eraseBeforeSnapshots.clear()
         activeStrokeBuffer.clear()
+        resetLassoDragOnly()
+        activeSelection = null
         penRenderer.clearCache()
         touchRouter.reset()
         recomputeFitScale(preserveCenter = false)
         clampCurrentScroll()
         notifyViewportChanged(force = true)
+        notifyLassoStateChanged()
         scheduleRenderTasks()
         invalidate()
     }
@@ -484,7 +567,10 @@ class PdfCanvasView @JvmOverloads constructor(
         removeCallbacks(shapeHoldRunnable)
         activeStrokeBuffer.clear()
         eraseBeforeSnapshots.clear()
+        resetLassoDragOnly()
+        activeSelection = null
         penRenderer.clearCache()
+        notifyLassoStateChanged()
         invalidate()
     }
 
@@ -503,7 +589,11 @@ class PdfCanvasView @JvmOverloads constructor(
         if (applied) {
             lastInkPageIndex = pageIndex
             penRenderer.clearCache()
-            invalidate()
+            if (activeSelection != null) {
+                clearLassoSelection()
+            } else {
+                invalidate()
+            }
             interactionListener?.onInkModified(pageIndex)
         }
         return applied
@@ -516,7 +606,11 @@ class PdfCanvasView @JvmOverloads constructor(
         if (applied) {
             lastInkPageIndex = pageIndex
             penRenderer.clearCache()
-            invalidate()
+            if (activeSelection != null) {
+                clearLassoSelection()
+            } else {
+                invalidate()
+            }
             interactionListener?.onInkModified(pageIndex)
         }
         return applied
@@ -682,6 +776,44 @@ class PdfCanvasView @JvmOverloads constructor(
         if (externalTouchInterceptor?.invoke(event) == true) {
             return true
         }
+        if (lassoModeEnabled) {
+            val action = event.actionMasked
+            if (lassoMultiTouchBypass) {
+                touchRouter.onTouchEvent(event)
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    lassoMultiTouchBypass = false
+                    touchRouter.reset()
+                }
+                return true
+            }
+            if (event.pointerCount >= 2 || action == MotionEvent.ACTION_POINTER_DOWN) {
+                resetLassoDragOnly()
+                invalidate()
+                lassoMultiTouchBypass = true
+                touchRouter.reset()
+                val actionIdx = event.actionIndex
+                for (i in 0 until event.pointerCount) {
+                    if (i != actionIdx) {
+                        val toolType = event.getToolType(i)
+                        val isStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS ||
+                            toolType == MotionEvent.TOOL_TYPE_ERASER
+                        touchRouter.stateMachine.onPointerDown(
+                            pointerId = event.getPointerId(i),
+                            x = event.getX(i),
+                            y = event.getY(i),
+                            pressure = event.getPressure(i),
+                            timeMs = event.eventTime,
+                            isStylus = isStylus,
+                            isStylusEraser = false,
+                            isPalm = false
+                        )
+                    }
+                }
+                touchRouter.onTouchEvent(event)
+                return true
+            }
+            return handleLassoTouch(event)
+        }
         return touchRouter.onTouchEvent(event) || super.onTouchEvent(event)
     }
 
@@ -802,6 +934,8 @@ class PdfCanvasView @JvmOverloads constructor(
 
             drawPageInkLayer(canvas, page, scale, leftPx, topPx)
 
+            drawPageLassoOverlay(canvas, page, scale, leftPx, topPx)
+
             pageOverlayDrawer?.drawPageOverlay(canvas, page, scale)
 
             // Crisp page border
@@ -832,20 +966,53 @@ class PdfCanvasView @JvmOverloads constructor(
         val visRightPagePt = min(page.widthPt, (width.toFloat() - leftPx) / scale)
         val visBottomPagePt = min(page.heightPt, (height.toFloat() - topPx) / scale)
 
+        val sel = activeSelection
+        val hasLiveLassoTransform = sel != null &&
+            sel.pageIndex == page.index &&
+            sel.strokeIds.isNotEmpty() &&
+            (liveDxPt != 0f || liveDyPt != 0f || liveScale != 1f || liveRotRad != 0f)
+
         canvas.save()
         canvas.clipRect(pageRectF)
         canvas.translate(leftPx, topPx)
         canvas.scale(scale, scale)
 
         if (pageInkLayer != null && pageInkLayer.strokeCount > 0) {
-            penRenderer.drawPageStrokes(
-                canvas = canvas,
-                strokes = pageInkLayer.getStrokes(),
-                visLeftPt = visLeftPagePt,
-                visTopPt = visTopPagePt,
-                visRightPt = visRightPagePt,
-                visBottomPt = visBottomPagePt
-            )
+            val strokes = pageInkLayer.getStrokes()
+            if (!hasLiveLassoTransform) {
+                penRenderer.drawPageStrokes(
+                    canvas = canvas,
+                    strokes = strokes,
+                    visLeftPt = visLeftPagePt,
+                    visTopPt = visTopPagePt,
+                    visRightPt = visRightPagePt,
+                    visBottomPt = visBottomPagePt
+                )
+            } else if (sel != null) {
+                for (i in strokes.indices) {
+                    val stroke = strokes[i]
+                    if (stroke.id !in sel.strokeIds &&
+                        stroke.intersectsBounds(visLeftPagePt, visTopPagePt, visRightPagePt, visBottomPagePt)
+                    ) {
+                        penRenderer.drawCommittedStroke(canvas, stroke)
+                    }
+                }
+                canvas.save()
+                canvas.translate(liveDxPt, liveDyPt)
+                canvas.rotate(
+                    Math.toDegrees(liveRotRad.toDouble()).toFloat(),
+                    sel.bounds.centerX,
+                    sel.bounds.centerY
+                )
+                canvas.scale(liveScale, liveScale, sel.bounds.centerX, sel.bounds.centerY)
+                for (i in strokes.indices) {
+                    val stroke = strokes[i]
+                    if (stroke.id in sel.strokeIds) {
+                        penRenderer.drawCommittedStroke(canvas, stroke)
+                    }
+                }
+                canvas.restore()
+            }
         }
 
         if (hasLiveOnPage) {
@@ -853,6 +1020,541 @@ class PdfCanvasView @JvmOverloads constructor(
         }
 
         canvas.restore()
+    }
+
+    private fun drawPageLassoOverlay(
+        canvas: Canvas,
+        page: PageLayout,
+        scale: Float,
+        leftPx: Float,
+        topPx: Float
+    ) {
+        if (!lassoModeEnabled) return
+
+        if (lassoDragMode == LassoDragMode.DRAWING_LOOP &&
+            lassoPageIndex == page.index &&
+            lassoPolyCount >= 2
+        ) {
+            lassoDrawPath.reset()
+            lassoDrawPath.moveTo(
+                leftPx + lassoPolyX[0] * scale,
+                topPx + lassoPolyY[0] * scale
+            )
+            for (i in 1 until lassoPolyCount) {
+                lassoDrawPath.lineTo(
+                    leftPx + lassoPolyX[i] * scale,
+                    topPx + lassoPolyY[i] * scale
+                )
+            }
+            canvas.drawPath(lassoDrawPath, lassoStrokePaint)
+        }
+
+        val sel = activeSelection ?: return
+        if (sel.pageIndex != page.index) return
+        val visual = computeVisualSelectionBounds(sel.bounds)
+        computeTransformedScreenQuad(
+            visual = visual,
+            pivotX = sel.bounds.centerX,
+            pivotY = sel.bounds.centerY,
+            scale = scale,
+            leftPx = leftPx,
+            topPx = topPx,
+            outQuad = lassoQuadTemp
+        )
+
+        val tlX = lassoQuadTemp[0]
+        val tlY = lassoQuadTemp[1]
+        val trX = lassoQuadTemp[2]
+        val trY = lassoQuadTemp[3]
+        val brX = lassoQuadTemp[4]
+        val brY = lassoQuadTemp[5]
+        val blX = lassoQuadTemp[6]
+        val blY = lassoQuadTemp[7]
+        val tmX = (tlX + trX) * 0.5f
+        val tmY = (tlY + trY) * 0.5f
+        val rotX = lassoQuadTemp[8]
+        val rotY = lassoQuadTemp[9]
+
+        lassoDrawPath.reset()
+        lassoDrawPath.moveTo(tlX, tlY)
+        lassoDrawPath.lineTo(trX, trY)
+        lassoDrawPath.lineTo(brX, brY)
+        lassoDrawPath.lineTo(blX, blY)
+        lassoDrawPath.close()
+
+        canvas.drawPath(lassoDrawPath, selectionFillPaint)
+        canvas.drawPath(lassoDrawPath, selectionBorderPaint)
+        canvas.drawLine(tmX, tmY, rotX, rotY, handleStrokePaint)
+
+        val cornerRadiusPx = 5.5f * density
+        val cornersX = floatArrayOf(tlX, trX, brX, blX)
+        val cornersY = floatArrayOf(tlY, trY, brY, blY)
+        for (i in 0 until 4) {
+            canvas.drawCircle(cornersX[i], cornersY[i], cornerRadiusPx, handleFillPaint)
+            canvas.drawCircle(cornersX[i], cornersY[i], cornerRadiusPx, handleStrokePaint)
+        }
+
+        val rotateRadiusPx = 6.5f * density
+        canvas.drawCircle(rotX, rotY, rotateRadiusPx, handleFillPaint)
+        canvas.drawCircle(rotX, rotY, rotateRadiusPx, handleStrokePaint)
+    }
+
+    private fun computeVisualSelectionBounds(bounds: StrokeBounds): StrokeBounds {
+        val padX = max(4f, (MIN_VISUAL_BOX_PT - bounds.width) * 0.5f)
+        val padY = max(4f, (MIN_VISUAL_BOX_PT - bounds.height) * 0.5f)
+        return StrokeBounds(
+            minX = bounds.minX - padX,
+            minY = bounds.minY - padY,
+            maxX = bounds.maxX + padX,
+            maxY = bounds.maxY + padY
+        )
+    }
+
+    private fun computeTransformedScreenQuad(
+        visual: StrokeBounds,
+        pivotX: Float,
+        pivotY: Float,
+        scale: Float,
+        leftPx: Float,
+        topPx: Float,
+        outQuad: FloatArray
+    ) {
+        val cosR = cos(liveRotRad)
+        val sinR = sin(liveRotRad)
+
+        fun mapCorner(px: Float, py: Float, outIdx: Int) {
+            val dx = (px - pivotX) * liveScale
+            val dy = (py - pivotY) * liveScale
+            val docPx = pivotX + dx * cosR - dy * sinR + liveDxPt
+            val docPy = pivotY + dx * sinR + dy * cosR + liveDyPt
+            outQuad[outIdx] = leftPx + docPx * scale
+            outQuad[outIdx + 1] = topPx + docPy * scale
+        }
+
+        mapCorner(visual.minX, visual.minY, 0)
+        mapCorner(visual.maxX, visual.minY, 2)
+        mapCorner(visual.maxX, visual.maxY, 4)
+        mapCorner(visual.minX, visual.maxY, 6)
+
+        val tmX = (outQuad[0] + outQuad[2]) * 0.5f
+        val tmY = (outQuad[1] + outQuad[3]) * 0.5f
+        // Normal pointing outward above top edge (rotated top-mid up vector = (sinR, -cosR))
+        val offsetPx = ROTATE_HANDLE_OFFSET_DP * density
+        outQuad[8] = tmX + sinR * offsetPx
+        outQuad[9] = tmY - cosR * offsetPx
+    }
+
+    fun clearLassoSelection() {
+        val hadSelection = activeSelection != null || lassoDragMode != LassoDragMode.NONE
+        resetLassoDragOnly()
+        activeSelection = null
+        if (hadSelection) {
+            notifyLassoStateChanged()
+            invalidate()
+        }
+    }
+
+    fun recolorLassoSelection(colorArgb: Int): Boolean {
+        val sel = activeSelection ?: return false
+        val newIds = LassoCommandHelper.replaceSelectedStrokes(
+            pageIndex = sel.pageIndex,
+            store = inkStore,
+            commandStack = commandStack,
+            selectedIds = sel.strokeIds
+        ) { selected ->
+            LassoTransformer.restyleStrokes(
+                strokes = selected,
+                newColorArgb = colorArgb,
+                newWidthPt = null,
+                nextId = inkStore::nextStrokeId
+            )
+        }
+        if (newIds.isEmpty()) return false
+        penRenderer.clearCache()
+        val strokes = inkStore.getPageOrNull(sel.pageIndex)?.getStrokes().orEmpty()
+        val updatedBounds = LassoGeometry.computeSelectionBounds(strokes, newIds)
+        activeSelection = updatedBounds?.let { LassoSelection(sel.pageIndex, newIds, it) }
+        notifyLassoStateChanged()
+        invalidate()
+        interactionListener?.onInkModified(sel.pageIndex)
+        return true
+    }
+
+    fun restyleLassoSelectionWidth(widthPt: Float): Boolean {
+        val sel = activeSelection ?: return false
+        val newIds = LassoCommandHelper.replaceSelectedStrokes(
+            pageIndex = sel.pageIndex,
+            store = inkStore,
+            commandStack = commandStack,
+            selectedIds = sel.strokeIds
+        ) { selected ->
+            LassoTransformer.restyleStrokes(
+                strokes = selected,
+                newColorArgb = null,
+                newWidthPt = widthPt,
+                nextId = inkStore::nextStrokeId
+            )
+        }
+        if (newIds.isEmpty()) return false
+        penRenderer.clearCache()
+        val strokes = inkStore.getPageOrNull(sel.pageIndex)?.getStrokes().orEmpty()
+        val updatedBounds = LassoGeometry.computeSelectionBounds(strokes, newIds)
+        activeSelection = updatedBounds?.let { LassoSelection(sel.pageIndex, newIds, it) }
+        notifyLassoStateChanged()
+        invalidate()
+        interactionListener?.onInkModified(sel.pageIndex)
+        return true
+    }
+
+    fun deleteLassoSelection(): Int {
+        val sel = activeSelection ?: return 0
+        val removed = LassoCommandHelper.deleteSelectedStrokes(
+            pageIndex = sel.pageIndex,
+            store = inkStore,
+            commandStack = commandStack,
+            selectedIds = sel.strokeIds
+        )
+        if (removed > 0) {
+            penRenderer.clearCache()
+            activeSelection = null
+            resetLassoDragOnly()
+            notifyLassoStateChanged()
+            invalidate()
+            interactionListener?.onInkModified(sel.pageIndex)
+        }
+        return removed
+    }
+
+    fun copyLassoSelection(): Int {
+        val sel = activeSelection ?: return 0
+        val layer = inkStore.getPageOrNull(sel.pageIndex) ?: return 0
+        val selectedList = layer.getStrokes().filter { it.id in sel.strokeIds }
+        if (selectedList.isEmpty()) return 0
+        clipboard = InkClipboard(
+            strokes = selectedList,
+            sourceBounds = sel.bounds
+        )
+        notifyLassoStateChanged()
+        return selectedList.size
+    }
+
+    fun pasteLassoClipboard(): Int {
+        val clip = clipboard ?: return 0
+        if (layout.pageCount == 0 || clip.strokes.isEmpty()) return 0
+        val targetPageIdx = getCurrentPageIndex().coerceIn(0, layout.pageCount - 1)
+        val page = layout.pages[targetPageIdx]
+        val centerX = (screenToDocumentX(width * 0.5f) - page.leftPt).coerceIn(0f, page.widthPt)
+        val centerY = (screenToDocumentY(height * 0.5f) - page.topPt).coerceIn(0f, page.heightPt)
+
+        val pasted = LassoTransformer.cloneForPaste(
+            clipboard = clip,
+            targetPageIndex = targetPageIdx,
+            targetCenterX = centerX,
+            targetCenterY = centerY,
+            pageWidthPt = page.widthPt,
+            pageHeightPt = page.heightPt,
+            nextId = inkStore::nextStrokeId
+        )
+        val pastedIds = LassoCommandHelper.pasteStrokes(
+            pageIndex = targetPageIdx,
+            store = inkStore,
+            commandStack = commandStack,
+            pastedStrokes = pasted
+        )
+        if (pastedIds.isEmpty()) return 0
+
+        lassoModeEnabled = true
+        val bounds = LassoGeometry.computeSelectionBounds(pasted, pastedIds)
+        activeSelection = bounds?.let { LassoSelection(targetPageIdx, pastedIds, it) }
+        resetLassoDragOnly()
+        notifyLassoStateChanged()
+        invalidate()
+        interactionListener?.onInkModified(targetPageIdx)
+        return pastedIds.size
+    }
+
+    private fun handleLassoTouch(event: MotionEvent): Boolean {
+        if (layout.pageCount == 0) return false
+        val sx = event.x
+        val sy = event.y
+        val scale = getEffectiveScale()
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (!scroller.isFinished) scroller.abortAnimation()
+                resetLassoDragOnly()
+                lassoStartScreenX = sx
+                lassoStartScreenY = sy
+                lassoMovedDuringDown = false
+
+                val sel = activeSelection
+                if (sel != null) {
+                    val page = layout.pages.getOrNull(sel.pageIndex)
+                    if (page != null) {
+                        val hitMode = hitTestSelectionAction(sel, page, scale, sx, sy)
+                        if (hitMode != LassoDragMode.DRAWING_LOOP) {
+                            lassoDragMode = hitMode
+                            lassoPageIndex = sel.pageIndex
+                            val leftPx = page.leftPt * scale - scrollXPos
+                            val topPx = page.topPt * scale - scrollYPos
+                            val pivotSx = leftPx + sel.bounds.centerX * scale
+                            val pivotSy = topPx + sel.bounds.centerY * scale
+                            dragStartPivotAngleRad = kotlin.math.atan2(sy - pivotSy, sx - pivotSx)
+                            dragStartPivotDistPt = max(12f, hypot(sx - pivotSx, sy - pivotSy) / scale)
+                            return true
+                        }
+                    }
+                }
+
+                val targetPage = screenToPageForDraw(sx, sy, lockedPageIndex = -1, outPt = tempPagePt)
+                if (targetPage < 0) {
+                    if (activeSelection != null) {
+                        clearLassoSelection()
+                    }
+                    return true
+                }
+                lassoDragMode = LassoDragMode.DRAWING_LOOP
+                lassoPageIndex = targetPage
+                appendLassoPoint(tempPagePt[0], tempPagePt[1], minDistPt = 0f)
+                invalidate()
+                return true
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                val pageIdx = lassoPageIndex
+                val page = layout.pages.getOrNull(pageIdx) ?: return true
+                if (hypot(sx - lassoStartScreenX, sy - lassoStartScreenY) > shapeHoldMoveSlopPx) {
+                    lassoMovedDuringDown = true
+                }
+
+                when (lassoDragMode) {
+                    LassoDragMode.DRAWING_LOOP -> {
+                        val resolved = screenToPageForDraw(sx, sy, lockedPageIndex = pageIdx, outPt = tempPagePt)
+                        if (resolved >= 0 && appendLassoPoint(tempPagePt[0], tempPagePt[1], minDistPt = 2f)) {
+                            invalidate()
+                        }
+                    }
+                    LassoDragMode.MOVING -> {
+                        liveDxPt = (sx - lassoStartScreenX) / scale
+                        liveDyPt = (sy - lassoStartScreenY) / scale
+                        invalidate()
+                    }
+                    LassoDragMode.SCALING -> {
+                        val sel = activeSelection ?: return true
+                        val leftPx = page.leftPt * scale - scrollXPos
+                        val topPx = page.topPt * scale - scrollYPos
+                        val pivotSx = leftPx + sel.bounds.centerX * scale
+                        val pivotSy = topPx + sel.bounds.centerY * scale
+                        val curDistPt = hypot(sx - pivotSx, sy - pivotSy) / scale
+                        liveScale = (curDistPt / dragStartPivotDistPt).coerceIn(0.25f, 4.0f)
+                        invalidate()
+                    }
+                    LassoDragMode.ROTATING -> {
+                        val sel = activeSelection ?: return true
+                        val leftPx = page.leftPt * scale - scrollXPos
+                        val topPx = page.topPt * scale - scrollYPos
+                        val pivotSx = leftPx + sel.bounds.centerX * scale
+                        val pivotSy = topPx + sel.bounds.centerY * scale
+                        val curAngle = kotlin.math.atan2(sy - pivotSy, sx - pivotSx)
+                        liveRotRad = curAngle - dragStartPivotAngleRad
+                        invalidate()
+                    }
+                    LassoDragMode.NONE -> Unit
+                }
+                return true
+            }
+
+            MotionEvent.ACTION_UP -> {
+                val mode = lassoDragMode
+                val pageIdx = lassoPageIndex
+                when (mode) {
+                    LassoDragMode.DRAWING_LOOP -> {
+                        val strokes = inkStore.getPageOrNull(pageIdx)?.getStrokes().orEmpty()
+                        if (!lassoMovedDuringDown && activeSelection != null && lassoPolyCount < 3) {
+                            activeSelection = null
+                        } else {
+                            val selected = LassoGeometry.findStrokesInLasso(
+                                strokes = strokes,
+                                polyX = lassoPolyX,
+                                polyY = lassoPolyY,
+                                polyCount = lassoPolyCount,
+                                tapRadiusPt = 14f
+                            )
+                            val ids = selected.mapTo(LinkedHashSet(selected.size)) { it.id }
+                            val bounds = LassoGeometry.computeSelectionBounds(strokes, ids)
+                            activeSelection = if (ids.isNotEmpty() && bounds != null) {
+                                LassoSelection(pageIdx, ids, bounds)
+                            } else {
+                                null
+                            }
+                        }
+                        resetLassoDragOnly()
+                        notifyLassoStateChanged()
+                        invalidate()
+                    }
+                    LassoDragMode.MOVING,
+                    LassoDragMode.SCALING,
+                    LassoDragMode.ROTATING -> {
+                        commitLassoTransform(mode)
+                    }
+                    LassoDragMode.NONE -> resetLassoDragOnly()
+                }
+                return true
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                resetLassoDragOnly()
+                invalidate()
+                return true
+            }
+        }
+        return true
+    }
+
+    private fun hitTestSelectionAction(
+        sel: LassoSelection,
+        page: PageLayout,
+        scale: Float,
+        sx: Float,
+        sy: Float
+    ): LassoDragMode {
+        val leftPx = page.leftPt * scale - scrollXPos
+        val topPx = page.topPt * scale - scrollYPos
+        val visual = computeVisualSelectionBounds(sel.bounds)
+        val hitRadiusPx = HANDLE_HIT_RADIUS_DP * density
+
+        val rotSx = leftPx + visual.centerX * scale
+        val rotSy = topPx + visual.minY * scale - ROTATE_HANDLE_OFFSET_DP * density
+        if (hypot(sx - rotSx, sy - rotSy) <= hitRadiusPx) {
+            return LassoDragMode.ROTATING
+        }
+
+        val minSx = leftPx + visual.minX * scale
+        val maxSx = leftPx + visual.maxX * scale
+        val minSy = topPx + visual.minY * scale
+        val maxSy = topPx + visual.maxY * scale
+        if (hypot(sx - minSx, sy - minSy) <= hitRadiusPx ||
+            hypot(sx - maxSx, sy - minSy) <= hitRadiusPx ||
+            hypot(sx - maxSx, sy - maxSy) <= hitRadiusPx ||
+            hypot(sx - minSx, sy - maxSy) <= hitRadiusPx
+        ) {
+            return LassoDragMode.SCALING
+        }
+
+        val pageX = (sx - leftPx) / scale
+        val pageY = (sy - topPx) / scale
+        if (visual.contains(pageX, pageY, pad = 10f / scale)) {
+            return LassoDragMode.MOVING
+        }
+        return LassoDragMode.DRAWING_LOOP
+    }
+
+    private fun appendLassoPoint(px: Float, py: Float, minDistPt: Float): Boolean {
+        if (lassoPolyCount > 0 && minDistPt > 0f) {
+            val dx = px - lassoPolyX[lassoPolyCount - 1]
+            val dy = py - lassoPolyY[lassoPolyCount - 1]
+            if (dx * dx + dy * dy < minDistPt * minDistPt) {
+                return false
+            }
+        }
+        if (lassoPolyCount >= lassoPolyX.size) {
+            val newCap = lassoPolyX.size * 2
+            lassoPolyX = lassoPolyX.copyOf(newCap)
+            lassoPolyY = lassoPolyY.copyOf(newCap)
+        }
+        lassoPolyX[lassoPolyCount] = px
+        lassoPolyY[lassoPolyCount] = py
+        lassoPolyCount++
+        return true
+    }
+
+    private fun commitLassoTransform(mode: LassoDragMode) {
+        val sel = activeSelection
+        if (sel == null) {
+            resetLassoDragOnly()
+            return
+        }
+        val page = layout.pages.getOrNull(sel.pageIndex)
+        if (page == null) {
+            resetLassoDragOnly()
+            return
+        }
+
+        val meaningful = when (mode) {
+            LassoDragMode.MOVING -> hypot(liveDxPt, liveDyPt) > 0.5f
+            LassoDragMode.SCALING -> abs(liveScale - 1f) > 0.01f
+            LassoDragMode.ROTATING -> abs(liveRotRad) > 0.01f
+            else -> false
+        }
+
+        if (!meaningful) {
+            resetLassoDragOnly()
+            invalidate()
+            return
+        }
+
+        val dx = liveDxPt
+        val dy = liveDyPt
+        val sc = liveScale
+        val rot = liveRotRad
+        resetLassoDragOnly()
+
+        val newIds = LassoCommandHelper.replaceSelectedStrokes(
+            pageIndex = sel.pageIndex,
+            store = inkStore,
+            commandStack = commandStack,
+            selectedIds = sel.strokeIds
+        ) { selected ->
+            when (mode) {
+                LassoDragMode.MOVING -> LassoTransformer.translateStrokes(
+                    strokes = selected,
+                    dxPt = dx,
+                    dyPt = dy,
+                    pageWidthPt = page.widthPt,
+                    pageHeightPt = page.heightPt,
+                    nextId = inkStore::nextStrokeId
+                )
+                LassoDragMode.SCALING,
+                LassoDragMode.ROTATING -> LassoTransformer.transformStrokes(
+                    strokes = selected,
+                    pivotX = sel.bounds.centerX,
+                    pivotY = sel.bounds.centerY,
+                    scaleX = sc,
+                    scaleY = sc,
+                    rotationRad = rot,
+                    nextId = inkStore::nextStrokeId
+                )
+                else -> selected
+            }
+        }
+        if (newIds.isNotEmpty()) {
+            penRenderer.clearCache()
+            val updatedStrokes = inkStore.getPageOrNull(sel.pageIndex)?.getStrokes().orEmpty()
+            val updatedBounds = LassoGeometry.computeSelectionBounds(updatedStrokes, newIds)
+            activeSelection = updatedBounds?.let { LassoSelection(sel.pageIndex, newIds, it) }
+            notifyLassoStateChanged()
+            interactionListener?.onInkModified(sel.pageIndex)
+        }
+        invalidate()
+    }
+
+    private fun resetLassoDragOnly() {
+        lassoDragMode = LassoDragMode.NONE
+        lassoPageIndex = -1
+        lassoPolyCount = 0
+        lassoMovedDuringDown = false
+        liveDxPt = 0f
+        liveDyPt = 0f
+        liveScale = 1f
+        liveRotRad = 0f
+    }
+
+    private fun notifyLassoStateChanged() {
+        interactionListener?.onLassoStateChanged(
+            active = lassoModeEnabled,
+            selectedCount = activeSelection?.strokeIds?.size ?: 0,
+            hasClipboard = clipboard?.strokes?.isNotEmpty() == true
+        )
     }
 
     private fun scheduleShapeHoldCheck() {
@@ -1180,5 +1882,8 @@ class PdfCanvasView @JvmOverloads constructor(
         const val MAX_ZOOM = 6.0f
         const val DEFAULT_ERASER_RADIUS_PT = 14f
         private const val TILE_ZOOM_THRESHOLD = 1.25f
+        private const val MIN_VISUAL_BOX_PT = 24f
+        private const val HANDLE_HIT_RADIUS_DP = 22f
+        private const val ROTATE_HANDLE_OFFSET_DP = 24f
     }
 }

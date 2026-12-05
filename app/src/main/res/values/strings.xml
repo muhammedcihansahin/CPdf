@@ -210,4 +210,21 @@
     <string name="page_nav_empty_annotated">Henüz el yazısı notu bulunan sayfa yok.</string>
     <string name="page_nav_annotated_badge">✎</string>
     <string name="page_nav_close_cd">Sayfa gezginini kapat</string>
+
+    <string name="pen_bar_lasso_cd">Kement (Lasso) seçim aracı</string>
+    <string name="editor_mode_lasso">Kement</string>
+    <string name="editor_mode_lasso_selected_format">Kement (%1$d seçili)</string>
+    <string name="lasso_action_color_cd">Seçili çizimlerin rengini değiştir</string>
+    <string name="lasso_action_width_cd">Seçili çizimlerin kalınlığını değiştir</string>
+    <string name="lasso_action_copy_cd">Seçili çizimleri kopyala</string>
+    <string name="lasso_action_paste_cd">Kopyalanan çizimleri yapıştır</string>
+    <string name="lasso_action_delete_cd">Seçili çizimleri sil</string>
+    <string name="lasso_action_done_cd">Seçimi kapat</string>
+    <string name="lasso_paste_button">Yapıştır</string>
+    <string name="lasso_copied_format">%1$d çizim kopyalandı</string>
+    <string name="lasso_pasted_format">%1$d çizim yapıştırıldı</string>
+    <string name="lasso_deleted_format">%1$d çizim silindi</string>
+    <string name="lasso_color_dialog_title">Seçim Rengini Değiştir</string>
+    <string name="lasso_width_dialog_title">Seçim Kalınlığını Değiştir</string>
+    <string name="lasso_apply_button">Uygula</string>
 </resources>

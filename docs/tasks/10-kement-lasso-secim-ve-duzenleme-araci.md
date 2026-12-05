@@ -1,6 +1,6 @@
 # 10 - Kement (Lasso) Seçim, Taşıma, Boyutlandırma, Renk Değiştirme ve Kopyalama Aracı
 
-- **Durum:** `[ ]` Beklemede
+- **Durum:** `[x]` Tamamlandı
 - **Bağımlılıklar:** `09`
 - **Hedef Kapsam:** Çizilen vektör mürekkep izlerini seçip dönüştüren etkileşimli Lasso aracı ve geri al/ileri al komutları
 
@@ -25,16 +25,16 @@ Samsung Notes tarzı **Kement (Lasso) Seçim Aracını** favori araç çubuğuna
 
 ## Yapılacaklar
 
-- [ ] `LassoTool.kt` içinde çokgen içi test (`point-in-polygon`) ve çizgi-kement kesişim algoritmasıyla hızlı vektör seçimi ve bounding-box hesaplamasını yaz.
-- [ ] Seçili çizgiler için taşıma, köşeden orantılı ölçekleme, döndürme ve renk/kalınlık toplu güncelleme dönüşümlerini `InkCommandStack` üzerinden **Undo/Redo** uyumlu komutlar halinde uygula.
-- [ ] Belge içi **Kopyala / Yapıştır / Sil** panosunu ekle (sayfa değiştirdikten sonra yapıştırabilme).
-- [ ] `PdfCanvasView` üzerinde kesik çizgili kement izi, seçim çerçevesi tutamaçları ve yüzen hızlı aksiyon çubuğunu (`Renk`, `Kalınlık`, `Kopyala`, `Sil`) ekle.
-- [ ] `LassoToolTest` ve `InkCommandStackTest` birim testleriyle dönüştürme ve Undo/Redo doğruluğunu test et.
+- [x] `LassoTool.kt` içinde çokgen içi test (`point-in-polygon`) ve çizgi-kement kesişim algoritmasıyla hızlı vektör seçimi ve bounding-box hesaplamasını yaz.
+- [x] Seçili çizgiler için taşıma, köşeden orantılı ölçekleme, döndürme ve renk/kalınlık toplu güncelleme dönüşümlerini `InkCommandStack` üzerinden **Undo/Redo** uyumlu komutlar halinde uygula.
+- [x] Belge içi **Kopyala / Yapıştır / Sil** panosunu ekle (sayfa değiştirdikten sonra yapıştırabilme).
+- [x] `PdfCanvasView` üzerinde kesik çizgili kement izi, seçim çerçevesi tutamaçları ve yüzen hızlı aksiyon çubuğunu (`Renk`, `Kalınlık`, `Kopyala`, `Sil`) ekle.
+- [x] `LassoToolTest` ve `InkCommandStackTest` birim testleriyle dönüştürme ve Undo/Redo doğruluğunu test et.
 
 ## Doğrulama / Kabul Kriterleri
 
-- [ ] Seçili çizgiler taşınıp rengi değiştirildikten sonra 2 parmak Undo ile tam eski haline döner ve anlık sidecar kaydına işlenir.
-- [ ] `./gradlew assembleDebug assembleRelease testDebugUnitTest --stacktrace` hatasız geçer.
+- [x] Seçili çizgiler taşınıp rengi değiştirildikten sonra 2 parmak Undo ile tam eski haline döner ve anlık sidecar kaydına işlenir.
+- [x] `./gradlew assembleDebug assembleRelease testDebugUnitTest --stacktrace` hatasız geçer.
 
 ## Notlar ve Kararlar
 
