@@ -5,4 +5,13 @@
     <color name="cpdf_page_border">#334155</color>
     <color name="cpdf_pill_bg">#E61E293B</color>
     <color name="cpdf_pill_text">#F1F5F9</color>
+
+    <color name="cpdf_mode_scroll_bg">#E61E293B</color>
+    <color name="cpdf_mode_scroll_text">#F1F5F9</color>
+    <color name="cpdf_mode_draw_bg">#E63B82F6</color>
+    <color name="cpdf_mode_draw_text">#FFFFFF</color>
+    <color name="cpdf_mode_erase_bg">#E6EF4444</color>
+    <color name="cpdf_mode_erase_text">#FFFFFF</color>
+    <color name="cpdf_mode_stylus_bg">#E614B8A6</color>
+    <color name="cpdf_mode_stylus_text">#0F172A</color>
 </resources>

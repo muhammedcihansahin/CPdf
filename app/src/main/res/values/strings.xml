@@ -23,4 +23,25 @@
     <string name="editor_error_no_uri">Geçerli bir PDF dosyası seçilmedi.</string>
     <string name="editor_error_open_failed">PDF dosyası açılamadı. Dosya bozuk, şifreli veya erişim izni sona ermiş olabilir.</string>
     <string name="editor_invalid_page_range">Lütfen 1 ile %1$d arasında bir sayfa girin.</string>
+
+    <string name="editor_gesture_settings_cd">Jest ayarları</string>
+    <string name="editor_mode_scroll">Kaydırma</string>
+    <string name="editor_mode_draw">Yazım</string>
+    <string name="editor_mode_grace_format">Yazım (%.1fs)</string>
+    <string name="editor_mode_erase">Silgi</string>
+    <string name="editor_mode_stylus">S-Pen</string>
+    <string name="editor_mode_stylus_erase">S-Pen Silgi</string>
+    <string name="editor_mode_zoom">Yakınlaştırma</string>
+    <string name="editor_undo_applied">Geri alındı</string>
+    <string name="editor_redo_applied">İleri alındı</string>
+    <string name="editor_undo_empty">Geri alınacak işlem yok</string>
+    <string name="editor_redo_empty">İleri alınacak işlem yok</string>
+
+    <string name="gesture_settings_title">Jest Ayarları</string>
+    <string name="gesture_settings_grace_label">Ardışık yazım penceresi</string>
+    <string name="gesture_settings_grace_desc">Çizim sonrası parmak kaldırıldığında tek dokunuşla yazmaya devam etme süresi</string>
+    <string name="gesture_settings_grace_off">Kapalı (0.0 sn)</string>
+    <string name="gesture_settings_grace_seconds">%.1f sn</string>
+    <string name="gesture_settings_stylus_direct">S-Pen / Stylus doğrudan yazım</string>
+    <string name="gesture_settings_save">Kaydet</string>
 </resources>

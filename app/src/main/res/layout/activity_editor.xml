@@ -59,6 +59,15 @@
             android:paddingHorizontal="8dp"
             android:text="@string/editor_go_to_page_confirm"
             android:textSize="13sp" />
+
+        <ImageButton
+            android:id="@+id/btnGestureSettings"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/editor_gesture_settings_cd"
+            android:src="@android:drawable/ic_menu_preferences"
+            app:tint="?android:attr/textColorPrimary" />
     </LinearLayout>
 
     <com.cpdf.app.editor.PdfCanvasView
@@ -69,6 +78,33 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/topBar" />
+
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/cardModeIndicator"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:layout_marginTop="10dp"
+        android:visibility="gone"
+        app:cardBackgroundColor="@color/cpdf_mode_scroll_bg"
+        app:cardCornerRadius="16dp"
+        app:cardElevation="3dp"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/topBar"
+        app:strokeWidth="0dp"
+        tools:visibility="visible">
+
+        <TextView
+            android:id="@+id/tvModeIndicator"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="5dp"
+            android:textColor="@color/cpdf_mode_scroll_text"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            tools:text="Kaydırma" />
+    </com.google.android.material.card.MaterialCardView>
 
     <LinearLayout
         android:id="@+id/bottomControls"

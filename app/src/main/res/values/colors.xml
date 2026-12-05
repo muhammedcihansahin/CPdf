@@ -27,4 +27,13 @@
     <color name="cpdf_page_border">#CBD5E1</color>
     <color name="cpdf_pill_bg">#E60F172A</color>
     <color name="cpdf_pill_text">#F8FAFC</color>
+
+    <color name="cpdf_mode_scroll_bg">#E60F172A</color>
+    <color name="cpdf_mode_scroll_text">#F8FAFC</color>
+    <color name="cpdf_mode_draw_bg">#E62563EB</color>
+    <color name="cpdf_mode_draw_text">#FFFFFF</color>
+    <color name="cpdf_mode_erase_bg">#E6DC2626</color>
+    <color name="cpdf_mode_erase_text">#FFFFFF</color>
+    <color name="cpdf_mode_stylus_bg">#E60D9488</color>
+    <color name="cpdf_mode_stylus_text">#FFFFFF</color>
 </resources>

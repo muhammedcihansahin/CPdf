@@ -8,19 +8,30 @@ import android.text.InputType
 import android.view.View
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import com.cpdf.app.R
 import com.cpdf.app.databinding.ActivityEditorBinding
+import com.cpdf.app.ink.DocumentInkStore
+import com.cpdf.app.ink.InkCommandStack
+import com.cpdf.app.model.GestureAction
+import com.cpdf.app.model.GestureConfig
 import com.cpdf.app.pdf.PdfDocumentSession
 import com.cpdf.app.pdf.PdfRenderCoordinator
 import com.cpdf.app.pdf.PdfTileCache
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.slider.LabelFormatter
+import com.google.android.material.slider.Slider
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -33,9 +44,23 @@ class EditorActivity : AppCompatActivity() {
     private var tileCache: PdfTileCache? = null
     private var renderCoordinator: PdfRenderCoordinator? = null
 
+    private var inkStore = DocumentInkStore()
+    private var commandStack = InkCommandStack()
+    private var gestureConfig = GestureConfig()
+
     private var totalPages = 0
     private var currentPageIndex = 0
     private var syncingSlider = false
+
+    private var lastModeAction = GestureAction.IDLE
+    private var lastModeIsStylus = false
+    private var lastModeGraceRemainingMs = 0L
+    private var showingTransientNotice = false
+
+    private val restoreModeRunnable = Runnable {
+        showingTransientNotice = false
+        renderModePill(lastModeAction, lastModeIsStylus, lastModeGraceRemainingMs)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -48,6 +73,10 @@ class EditorActivity : AppCompatActivity() {
             view.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
             insets
         }
+
+        gestureConfig = loadGestureConfig()
+        binding.pdfCanvasView.updateGestureConfig(gestureConfig)
+        binding.pdfCanvasView.setInkState(inkStore, commandStack)
 
         setupUiCallbacks()
 
@@ -75,6 +104,8 @@ class EditorActivity : AppCompatActivity() {
         }
         binding.btnPageJump.setOnClickListener { showGoToPageDialog() }
         binding.cardPageIndicator.setOnClickListener { showGoToPageDialog() }
+        binding.btnGestureSettings.setOnClickListener { showGestureSettingsDialog() }
+        binding.cardModeIndicator.setOnClickListener { showGestureSettingsDialog() }
 
         binding.pdfCanvasView.viewportListener = object : PdfCanvasView.ViewportListener {
             override fun onViewportChanged(currentPage: Int, pageCount: Int, zoomPercent: Int) {
@@ -96,12 +127,109 @@ class EditorActivity : AppCompatActivity() {
             }
         }
 
+        binding.pdfCanvasView.interactionListener = object : PdfCanvasView.InteractionListener {
+            override fun onInteractionModeChanged(
+                action: GestureAction,
+                isStylus: Boolean,
+                graceRemainingMs: Long
+            ) {
+                lastModeAction = action
+                lastModeIsStylus = isStylus
+                lastModeGraceRemainingMs = graceRemainingMs
+                if (showingTransientNotice) {
+                    if (action != GestureAction.IDLE) {
+                        binding.tvModeIndicator.removeCallbacks(restoreModeRunnable)
+                        showingTransientNotice = false
+                        renderModePill(action, isStylus, graceRemainingMs)
+                    }
+                } else {
+                    renderModePill(action, isStylus, graceRemainingMs)
+                }
+            }
+
+            override fun onUndoRedoApplied(isUndo: Boolean, applied: Boolean) {
+                showTransientUndoRedoStatus(isUndo, applied)
+            }
+        }
+
         binding.pageScrubber.addOnChangeListener { _, value, fromUser ->
             if (fromUser && !syncingSlider && totalPages > 1) {
                 val targetIndex = (value.roundToInt() - 1).coerceIn(0, totalPages - 1)
                 binding.pdfCanvasView.scrollToPage(targetIndex)
             }
         }
+    }
+
+    private fun renderModePill(
+        action: GestureAction,
+        isStylus: Boolean,
+        graceRemainingMs: Long
+    ) {
+        val text: String
+        val bgColorRes: Int
+        val textColorRes: Int
+
+        when (action) {
+            GestureAction.DRAW_PEN -> {
+                if (isStylus) {
+                    text = getString(R.string.editor_mode_stylus)
+                    bgColorRes = R.color.cpdf_mode_stylus_bg
+                    textColorRes = R.color.cpdf_mode_stylus_text
+                } else {
+                    text = getString(R.string.editor_mode_draw)
+                    bgColorRes = R.color.cpdf_mode_draw_bg
+                    textColorRes = R.color.cpdf_mode_draw_text
+                }
+            }
+            GestureAction.DRAW_GRACE -> {
+                val seconds = graceRemainingMs.coerceAtLeast(0L) / 1000f
+                text = getString(R.string.editor_mode_grace_format, seconds)
+                bgColorRes = R.color.cpdf_mode_draw_bg
+                textColorRes = R.color.cpdf_mode_draw_text
+            }
+            GestureAction.ERASE -> {
+                text = if (isStylus) {
+                    getString(R.string.editor_mode_stylus_erase)
+                } else {
+                    getString(R.string.editor_mode_erase)
+                }
+                bgColorRes = R.color.cpdf_mode_erase_bg
+                textColorRes = R.color.cpdf_mode_erase_text
+            }
+            GestureAction.PINCH_ZOOM -> {
+                text = getString(R.string.editor_mode_zoom)
+                bgColorRes = R.color.cpdf_mode_scroll_bg
+                textColorRes = R.color.cpdf_mode_scroll_text
+            }
+            GestureAction.IDLE,
+            GestureAction.PAN_SCROLL -> {
+                text = getString(R.string.editor_mode_scroll)
+                bgColorRes = R.color.cpdf_mode_scroll_bg
+                textColorRes = R.color.cpdf_mode_scroll_text
+            }
+        }
+
+        binding.tvModeIndicator.text = text
+        binding.cardModeIndicator.setCardBackgroundColor(ContextCompat.getColor(this, bgColorRes))
+        binding.tvModeIndicator.setTextColor(ContextCompat.getColor(this, textColorRes))
+    }
+
+    private fun showTransientUndoRedoStatus(isUndo: Boolean, applied: Boolean) {
+        binding.tvModeIndicator.removeCallbacks(restoreModeRunnable)
+        showingTransientNotice = true
+        val messageRes = when {
+            isUndo && applied -> R.string.editor_undo_applied
+            !isUndo && applied -> R.string.editor_redo_applied
+            isUndo -> R.string.editor_undo_empty
+            else -> R.string.editor_redo_empty
+        }
+        val bgRes = if (applied) R.color.cpdf_mode_draw_bg else R.color.cpdf_mode_scroll_bg
+        val textRes = if (applied) R.color.cpdf_mode_draw_text else R.color.cpdf_mode_scroll_text
+
+        binding.tvModeIndicator.text = getString(messageRes)
+        binding.cardModeIndicator.setCardBackgroundColor(ContextCompat.getColor(this, bgRes))
+        binding.tvModeIndicator.setTextColor(ContextCompat.getColor(this, textRes))
+        binding.tvModeIndicator.postDelayed(restoreModeRunnable, UNDO_NOTICE_DURATION_MS)
     }
 
     private fun openPdfAsync(uri: Uri) {
@@ -135,14 +263,21 @@ class EditorActivity : AppCompatActivity() {
         documentSession = session
         tileCache = cache
         renderCoordinator = coordinator
+        inkStore = DocumentInkStore()
+        commandStack = InkCommandStack()
         totalPages = session.pageCount
         currentPageIndex = 0
+        lastModeAction = GestureAction.IDLE
+        lastModeIsStylus = false
+        lastModeGraceRemainingMs = 0L
 
         binding.tvDocTitle.text = session.displayName
         binding.loadingContainer.visibility = View.GONE
         binding.errorContainer.visibility = View.GONE
         binding.pdfCanvasView.visibility = View.VISIBLE
+        binding.cardModeIndicator.visibility = View.VISIBLE
         binding.bottomControls.visibility = View.VISIBLE
+        renderModePill(GestureAction.IDLE, isStylus = false, graceRemainingMs = 0L)
 
         if (totalPages > 1) {
             syncingSlider = true
@@ -155,21 +290,117 @@ class EditorActivity : AppCompatActivity() {
             binding.pageScrubber.visibility = View.GONE
         }
 
+        binding.pdfCanvasView.setInkState(inkStore, commandStack)
         binding.pdfCanvasView.attachDocument(session, cache, coordinator)
     }
 
     private fun showLoading() {
         binding.loadingContainer.visibility = View.VISIBLE
         binding.errorContainer.visibility = View.GONE
+        binding.cardModeIndicator.visibility = View.GONE
         binding.bottomControls.visibility = View.GONE
     }
 
     private fun showError(message: String) {
         binding.loadingContainer.visibility = View.GONE
         binding.pdfCanvasView.visibility = View.GONE
+        binding.cardModeIndicator.visibility = View.GONE
         binding.bottomControls.visibility = View.GONE
         binding.errorContainer.visibility = View.VISIBLE
         binding.tvErrorMessage.text = message
+    }
+
+    private fun showGestureSettingsDialog() {
+        val dp = resources.displayMetrics.density
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val padH = (24 * dp).roundToInt()
+            val padV = (16 * dp).roundToInt()
+            setPadding(padH, padV, padH, (8 * dp).roundToInt())
+        }
+
+        val titleLabel = TextView(this).apply {
+            text = getString(R.string.gesture_settings_grace_label)
+            textSize = 15f
+        }
+        val descLabel = TextView(this).apply {
+            text = getString(R.string.gesture_settings_grace_desc)
+            textSize = 13f
+            alpha = 0.78f
+            setPadding(0, (4 * dp).roundToInt(), 0, (8 * dp).roundToInt())
+        }
+        val valueLabel = TextView(this).apply {
+            textSize = 14f
+            text = formatGraceValue(gestureConfig.drawGraceWindowMs)
+        }
+
+        val initialGrace = ((gestureConfig.drawGraceWindowMs.coerceIn(0L, 2500L) / 100f)
+            .roundToInt() * 100f)
+            .coerceIn(0f, 2500f)
+        val slider = Slider(this).apply {
+            valueFrom = 0f
+            valueTo = 2500f
+            stepSize = 100f
+            value = initialGrace
+            labelBehavior = LabelFormatter.LABEL_GONE
+            addOnChangeListener { _, v, _ ->
+                valueLabel.text = formatGraceValue(v.roundToLong())
+            }
+        }
+
+        val stylusSwitch = MaterialSwitch(this).apply {
+            text = getString(R.string.gesture_settings_stylus_direct)
+            isChecked = gestureConfig.stylusDirectWrite
+            setPadding(0, (12 * dp).roundToInt(), 0, 0)
+        }
+
+        container.addView(titleLabel)
+        container.addView(descLabel)
+        container.addView(valueLabel)
+        container.addView(slider)
+        container.addView(stylusSwitch)
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.gesture_settings_title)
+            .setView(container)
+            .setPositiveButton(R.string.gesture_settings_save) { _, _ ->
+                val newGraceMs = slider.value.roundToLong().coerceIn(0L, 5000L)
+                val updated = gestureConfig.copy(
+                    drawGraceWindowMs = newGraceMs,
+                    stylusDirectWrite = stylusSwitch.isChecked
+                )
+                gestureConfig = updated
+                saveGestureConfig(updated)
+                binding.pdfCanvasView.updateGestureConfig(updated)
+            }
+            .setNegativeButton(R.string.editor_cancel, null)
+            .show()
+    }
+
+    private fun formatGraceValue(ms: Long): String {
+        return if (ms <= 0L) {
+            getString(R.string.gesture_settings_grace_off)
+        } else {
+            getString(R.string.gesture_settings_grace_seconds, ms / 1000f)
+        }
+    }
+
+    private fun loadGestureConfig(): GestureConfig {
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val graceMs = prefs.getLong(KEY_DRAW_GRACE_MS, 800L).coerceIn(0L, 5000L)
+        val stylusDirect = prefs.getBoolean(KEY_STYLUS_DIRECT, true)
+        return GestureConfig(
+            drawGraceWindowMs = graceMs,
+            stylusDirectWrite = stylusDirect
+        )
+    }
+
+    private fun saveGestureConfig(config: GestureConfig) {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_DRAW_GRACE_MS, config.drawGraceWindowMs)
+            .putBoolean(KEY_STYLUS_DIRECT, config.stylusDirectWrite)
+            .apply()
     }
 
     private fun showGoToPageDialog() {
@@ -212,12 +443,16 @@ class EditorActivity : AppCompatActivity() {
     }
 
     private fun releaseDocumentResources() {
+        binding.tvModeIndicator.removeCallbacks(restoreModeRunnable)
+        showingTransientNotice = false
         renderCoordinator?.close()
         renderCoordinator = null
         tileCache?.clear()
         tileCache = null
         documentSession?.close()
         documentSession = null
+        inkStore.clearAll()
+        commandStack.clearAll()
     }
 
     override fun onDestroy() {
@@ -234,6 +469,10 @@ class EditorActivity : AppCompatActivity() {
 
     companion object {
         private const val EXTRA_PDF_URI = "extra_pdf_uri"
+        private const val PREFS_NAME = "cpdf_prefs"
+        private const val KEY_DRAW_GRACE_MS = "draw_grace_window_ms"
+        private const val KEY_STYLUS_DIRECT = "stylus_direct_write"
+        private const val UNDO_NOTICE_DURATION_MS = 750L
 
         fun createIntent(context: Context, pdfUri: Uri): Intent {
             return Intent(context, EditorActivity::class.java).apply {
