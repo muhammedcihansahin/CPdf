@@ -6,11 +6,10 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.util.AttributeSet
-import android.util.LruCache
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.widget.OverScroller
@@ -19,11 +18,16 @@ import com.cpdf.app.R
 import com.cpdf.app.gesture.TouchCallbacks
 import com.cpdf.app.gesture.TouchRouter
 import com.cpdf.app.ink.DocumentInkStore
-import com.cpdf.app.ink.IndexedStroke
 import com.cpdf.app.ink.InkCommand
 import com.cpdf.app.ink.InkCommandStack
 import com.cpdf.app.ink.InkStroke
 import com.cpdf.app.ink.InkStrokeBuffer
+import com.cpdf.app.ink.PenPreset
+import com.cpdf.app.ink.PenRenderer
+import com.cpdf.app.ink.ShapeRecognizer
+import com.cpdf.app.ink.ShapeType
+import com.cpdf.app.ink.StrokeEraser
+import com.cpdf.app.model.EraserMode
 import com.cpdf.app.model.GestureAction
 import com.cpdf.app.model.GestureConfig
 import com.cpdf.app.model.PenType
@@ -58,6 +62,7 @@ class PdfCanvasView @JvmOverloads constructor(
     interface InteractionListener {
         fun onInteractionModeChanged(action: GestureAction, isStylus: Boolean, graceRemainingMs: Long)
         fun onUndoRedoApplied(isUndo: Boolean, applied: Boolean)
+        fun onShapeSnapped(shapeType: ShapeType) {}
     }
 
     var viewportListener: ViewportListener? = null
@@ -73,6 +78,11 @@ class PdfCanvasView @JvmOverloads constructor(
     var activePenType: PenType = PenType.BALLPOINT
     var activePenColor: Int = InkStroke.DEFAULT_INK_COLOR
     var activePenWidthPt: Float = InkStroke.DEFAULT_STROKE_WIDTH_PT
+    var activeEraserMode: EraserMode = EraserMode.STROKE
+        set(value) {
+            field = value
+            updateEraserRingColors()
+        }
     var eraserRadiusPt: Float = DEFAULT_ERASER_RADIUS_PT
 
     private var session: PdfDocumentSession? = null
@@ -84,6 +94,7 @@ class PdfCanvasView @JvmOverloads constructor(
     private val density = resources.displayMetrics.density
     private val horizontalMarginPx = 12f * density
     private val verticalPaddingPx = 24f * density
+    private val shapeHoldMoveSlopPx = 8f * density
 
     private var fitScale = 1f
     private var zoomFactor = 1f
@@ -100,19 +111,18 @@ class PdfCanvasView @JvmOverloads constructor(
     private var renderSchedulePending = false
 
     private val scroller = OverScroller(context)
+    private val penRenderer = PenRenderer()
 
     // Pre-allocated live stroke & erase buffers (zero GC on move/draw)
     private val activeStrokeBuffer = InkStrokeBuffer(256)
-    private val activeStrokePath = Path()
-    private var prevLivePtX = 0f
-    private var prevLivePtY = 0f
-    private var lastLiveMidX = 0f
-    private var lastLiveMidY = 0f
     private val tempPagePt = FloatArray(2)
 
-    private val strokePathCache = LruCache<Long, Path>(512)
-    private val hitStrokesTemp = ArrayList<InkStroke>(16)
-    private val activeEraseRemovedByPage = HashMap<Int, ArrayList<IndexedStroke>>(4)
+    private var shapeHoldAnchorX = 0f
+    private var shapeHoldAnchorY = 0f
+    private var shapeSnappedForCurrentStroke = false
+
+    private val eraseBeforeSnapshots = HashMap<Int, List<InkStroke>>(4)
+    private val removedIdsTemp = ArrayList<Long>(16)
 
     private var isErasing = false
     private var eraserScreenX = 0f
@@ -138,22 +148,6 @@ class PdfCanvasView @JvmOverloads constructor(
         strokeWidth = 1f * density
     }
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private val committedInkStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
-    private val committedInkFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
-    private val liveInkStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
-    private val liveInkFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
     private val eraserRingFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         color = 0x26EF4444.toInt()
@@ -168,6 +162,10 @@ class PdfCanvasView @JvmOverloads constructor(
     private val renderScheduleRunnable = Runnable {
         renderSchedulePending = false
         dispatchRenderTasks()
+    }
+
+    private val shapeHoldRunnable = Runnable {
+        trySnapActiveStroke()
     }
 
     private val touchCallbacks: TouchCallbacks = object : TouchCallbacks {
@@ -218,10 +216,12 @@ class PdfCanvasView @JvmOverloads constructor(
             if (!scroller.isFinished) {
                 scroller.abortAnimation()
             }
+            removeCallbacks(shapeHoldRunnable)
+            shapeSnappedForCurrentStroke = false
+
             val pageIndex = screenToPageForDraw(x, y, lockedPageIndex = -1, outPt = tempPagePt)
             if (pageIndex < 0) {
                 activeStrokeBuffer.clear()
-                activeStrokePath.reset()
                 return
             }
             val px = tempPagePt[0]
@@ -235,60 +235,61 @@ class PdfCanvasView @JvmOverloads constructor(
                 startTimeMs = timeMs
             )
             activeStrokeBuffer.addPoint(px, py, pressure, timeMs, minDistancePt = 0f)
-            activeStrokePath.reset()
-            activeStrokePath.moveTo(px, py)
-            prevLivePtX = px
-            prevLivePtY = py
-            lastLiveMidX = px
-            lastLiveMidY = py
+            shapeHoldAnchorX = x
+            shapeHoldAnchorY = y
+            scheduleShapeHoldCheck()
             lastInkPageIndex = pageIndex
             invalidate()
         }
 
         override fun onDrawMove(x: Float, y: Float, pressure: Float, timeMs: Long) {
             val lockedPage = activeStrokeBuffer.pageIndex
-            if (lockedPage < 0) return
+            if (lockedPage < 0 || shapeSnappedForCurrentStroke) return
+
             val resolved = screenToPageForDraw(x, y, lockedPageIndex = lockedPage, outPt = tempPagePt)
             if (resolved < 0) return
 
             val px = tempPagePt[0]
             val py = tempPagePt[1]
             if (activeStrokeBuffer.addPoint(px, py, pressure, timeMs)) {
-                val midX = (prevLivePtX + px) * 0.5f
-                val midY = (prevLivePtY + py) * 0.5f
-                activeStrokePath.quadTo(prevLivePtX, prevLivePtY, midX, midY)
-                lastLiveMidX = midX
-                lastLiveMidY = midY
-                prevLivePtX = px
-                prevLivePtY = py
                 invalidate()
+            }
+
+            if (hypot(x - shapeHoldAnchorX, y - shapeHoldAnchorY) > shapeHoldMoveSlopPx) {
+                shapeHoldAnchorX = x
+                shapeHoldAnchorY = y
+                scheduleShapeHoldCheck()
             }
         }
 
         override fun onDrawEnd(x: Float, y: Float, timeMs: Long) {
+            removeCallbacks(shapeHoldRunnable)
             val lockedPage = activeStrokeBuffer.pageIndex
             if (lockedPage < 0 || activeStrokeBuffer.pointCount <= 0) {
+                shapeSnappedForCurrentStroke = false
                 activeStrokeBuffer.clear()
-                activeStrokePath.reset()
                 return
             }
-            val resolved = screenToPageForDraw(x, y, lockedPageIndex = lockedPage, outPt = tempPagePt)
-            if (resolved >= 0) {
-                activeStrokeBuffer.addPoint(tempPagePt[0], tempPagePt[1], 1f, timeMs)
+            if (!shapeSnappedForCurrentStroke) {
+                val resolved = screenToPageForDraw(x, y, lockedPageIndex = lockedPage, outPt = tempPagePt)
+                if (resolved >= 0) {
+                    activeStrokeBuffer.addPoint(tempPagePt[0], tempPagePt[1], 1f, timeMs)
+                }
             }
             val committed = activeStrokeBuffer.toImmutableStroke()
             inkStore.getOrCreatePage(committed.pageIndex).addStroke(committed)
             commandStack.pushExecuted(InkCommand.AddStroke(committed.pageIndex, committed))
             lastInkPageIndex = committed.pageIndex
+            shapeSnappedForCurrentStroke = false
             activeStrokeBuffer.clear()
-            activeStrokePath.reset()
             invalidate()
         }
 
         override fun onDrawCancel() {
+            removeCallbacks(shapeHoldRunnable)
+            shapeSnappedForCurrentStroke = false
             if (activeStrokeBuffer.pageIndex >= 0 || activeStrokeBuffer.pointCount > 0) {
                 activeStrokeBuffer.clear()
-                activeStrokePath.reset()
                 invalidate()
             }
         }
@@ -302,27 +303,15 @@ class PdfCanvasView @JvmOverloads constructor(
             eraserScreenY = y
             prevEraseScreenX = x
             prevEraseScreenY = y
-            clearActiveEraseMap()
-            eraseAtScreenPoint(x, y)
+            eraseBeforeSnapshots.clear()
+            eraseSegmentOnCanvas(x, y, x, y)
             invalidate()
         }
 
         override fun onEraseMove(x: Float, y: Float, timeMs: Long) {
             eraserScreenX = x
             eraserScreenY = y
-            val dx = x - prevEraseScreenX
-            val dy = y - prevEraseScreenY
-            val dist = hypot(dx, dy)
-            val stepPx = max(4f, eraserRadiusPt * getEffectiveScale() * 0.5f)
-            if (dist > stepPx) {
-                val steps = ceil(dist / stepPx).toInt().coerceIn(1, 32)
-                for (s in 1..steps) {
-                    val t = s.toFloat() / steps
-                    eraseAtScreenPoint(prevEraseScreenX + dx * t, prevEraseScreenY + dy * t)
-                }
-            } else {
-                eraseAtScreenPoint(x, y)
-            }
+            eraseSegmentOnCanvas(prevEraseScreenX, prevEraseScreenY, x, y)
             prevEraseScreenX = x
             prevEraseScreenY = y
             invalidate()
@@ -330,18 +319,22 @@ class PdfCanvasView @JvmOverloads constructor(
 
         override fun onEraseEnd(x: Float, y: Float, timeMs: Long) {
             if (isErasing) {
-                eraseAtScreenPoint(x, y)
+                eraseSegmentOnCanvas(prevEraseScreenX, prevEraseScreenY, x, y)
             }
-            for ((pageIndex, removedList) in activeEraseRemovedByPage) {
-                if (removedList.isNotEmpty()) {
-                    removedList.reverse()
+            for ((pageIndex, beforeList) in eraseBeforeSnapshots) {
+                val afterList = ArrayList(inkStore.getOrCreatePage(pageIndex).getStrokes())
+                if (beforeList != afterList) {
                     commandStack.pushExecuted(
-                        InkCommand.RemoveStrokes(pageIndex, ArrayList(removedList))
+                        InkCommand.PageSnapshotDelta(
+                            pageIndex = pageIndex,
+                            beforeStrokes = beforeList,
+                            afterStrokes = afterList
+                        )
                     )
                     lastInkPageIndex = pageIndex
                 }
             }
-            clearActiveEraseMap()
+            eraseBeforeSnapshots.clear()
             isErasing = false
             invalidate()
         }
@@ -394,10 +387,11 @@ class PdfCanvasView @JvmOverloads constructor(
         this.scrollYPos = -verticalPaddingPx
         this.lastInkPageIndex = -1
         this.isErasing = false
-        clearActiveEraseMap()
+        this.shapeSnappedForCurrentStroke = false
+        removeCallbacks(shapeHoldRunnable)
+        eraseBeforeSnapshots.clear()
         activeStrokeBuffer.clear()
-        activeStrokePath.reset()
-        strokePathCache.evictAll()
+        penRenderer.clearCache()
         touchRouter.reset()
         recomputeFitScale(preserveCenter = false)
         clampCurrentScroll()
@@ -410,14 +404,21 @@ class PdfCanvasView @JvmOverloads constructor(
         touchRouter.updateConfig(config)
     }
 
+    fun applyPenPreset(preset: PenPreset) {
+        activePenType = preset.penType
+        activePenColor = preset.colorArgb
+        activePenWidthPt = preset.widthPt
+    }
+
     fun setInkState(store: DocumentInkStore, stack: InkCommandStack) {
         inkStore = store
         commandStack = stack
         lastInkPageIndex = -1
+        shapeSnappedForCurrentStroke = false
+        removeCallbacks(shapeHoldRunnable)
         activeStrokeBuffer.clear()
-        activeStrokePath.reset()
-        clearActiveEraseMap()
-        strokePathCache.evictAll()
+        eraseBeforeSnapshots.clear()
+        penRenderer.clearCache()
         invalidate()
     }
 
@@ -427,6 +428,7 @@ class PdfCanvasView @JvmOverloads constructor(
         val applied = commandStack.undo(pageIndex, inkStore)
         if (applied) {
             lastInkPageIndex = pageIndex
+            penRenderer.clearCache()
             invalidate()
         }
         return applied
@@ -438,6 +440,7 @@ class PdfCanvasView @JvmOverloads constructor(
         val applied = commandStack.redo(pageIndex, inkStore)
         if (applied) {
             lastInkPageIndex = pageIndex
+            penRenderer.clearCache()
             invalidate()
         }
         return applied
@@ -608,6 +611,7 @@ class PdfCanvasView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         removeCallbacks(renderScheduleRunnable)
+        removeCallbacks(shapeHoldRunnable)
         touchRouter.detach()
         super.onDetachedFromWindow()
     }
@@ -694,7 +698,6 @@ class PdfCanvasView @JvmOverloads constructor(
 
             drawPageInkLayer(canvas, page, scale, leftPx, topPx)
 
-            // Extensibility hook for Task 04+ overlays
             pageOverlayDrawer?.drawPageOverlay(canvas, page, scale)
 
             // Crisp page border
@@ -730,129 +733,52 @@ class PdfCanvasView @JvmOverloads constructor(
         canvas.translate(leftPx, topPx)
         canvas.scale(scale, scale)
 
-        if (pageInkLayer != null) {
-            val strokes = pageInkLayer.getStrokes()
-            for (i in strokes.indices) {
-                val stroke = strokes[i]
-                if (!stroke.intersectsBounds(
-                        visLeftPagePt,
-                        visTopPagePt,
-                        visRightPagePt,
-                        visBottomPagePt
-                    )
-                ) {
-                    continue
-                }
-                if (stroke.pointCount == 1) {
-                    configureInkPaint(
-                        committedInkFillPaint,
-                        stroke.penType,
-                        stroke.colorArgb,
-                        stroke.strokeWidthPt,
-                        isFill = true
-                    )
-                    canvas.drawCircle(
-                        stroke.xPoints[0],
-                        stroke.yPoints[0],
-                        stroke.strokeWidthPt * 0.5f,
-                        committedInkFillPaint
-                    )
-                } else {
-                    var path = strokePathCache.get(stroke.id)
-                    if (path == null) {
-                        path = buildPathForStroke(stroke)
-                        strokePathCache.put(stroke.id, path)
-                    }
-                    configureInkPaint(
-                        committedInkStrokePaint,
-                        stroke.penType,
-                        stroke.colorArgb,
-                        stroke.strokeWidthPt,
-                        isFill = false
-                    )
-                    canvas.drawPath(path, committedInkStrokePaint)
-                }
-            }
+        if (pageInkLayer != null && pageInkLayer.strokeCount > 0) {
+            penRenderer.drawPageStrokes(
+                canvas = canvas,
+                strokes = pageInkLayer.getStrokes(),
+                visLeftPt = visLeftPagePt,
+                visTopPt = visTopPagePt,
+                visRightPt = visRightPagePt,
+                visBottomPt = visBottomPagePt
+            )
         }
 
         if (hasLiveOnPage) {
-            if (activeStrokeBuffer.pointCount == 1) {
-                configureInkPaint(
-                    liveInkFillPaint,
-                    activeStrokeBuffer.penType,
-                    activeStrokeBuffer.colorArgb,
-                    activeStrokeBuffer.strokeWidthPt,
-                    isFill = true
-                )
-                canvas.drawCircle(
-                    prevLivePtX,
-                    prevLivePtY,
-                    activeStrokeBuffer.strokeWidthPt * 0.5f,
-                    liveInkFillPaint
-                )
-            } else {
-                configureInkPaint(
-                    liveInkStrokePaint,
-                    activeStrokeBuffer.penType,
-                    activeStrokeBuffer.colorArgb,
-                    activeStrokeBuffer.strokeWidthPt,
-                    isFill = false
-                )
-                canvas.drawPath(activeStrokePath, liveInkStrokePaint)
-                canvas.drawLine(
-                    lastLiveMidX,
-                    lastLiveMidY,
-                    prevLivePtX,
-                    prevLivePtY,
-                    liveInkStrokePaint
-                )
-            }
+            penRenderer.drawLiveStroke(canvas, activeStrokeBuffer)
         }
 
         canvas.restore()
     }
 
-    private fun configureInkPaint(
-        paint: Paint,
-        penType: PenType,
-        colorArgb: Int,
-        strokeWidthPt: Float,
-        isFill: Boolean
-    ) {
-        paint.color = colorArgb
-        if (penType == PenType.HIGHLIGHTER) {
-            val baseAlpha = Color.alpha(colorArgb)
-            paint.alpha = (baseAlpha * 0.35f).roundToInt().coerceIn(24, 140)
-            if (!isFill) {
-                paint.strokeCap = Paint.Cap.SQUARE
-                paint.strokeWidth = strokeWidthPt
-            }
-        } else {
-            if (!isFill) {
-                paint.strokeCap = Paint.Cap.ROUND
-                paint.strokeWidth = strokeWidthPt
-            }
-        }
+    private fun scheduleShapeHoldCheck() {
+        removeCallbacks(shapeHoldRunnable)
+        val timeoutMs = touchRouter.stateMachine.config.shapeHoldTimeoutMs
+        postDelayed(shapeHoldRunnable, timeoutMs)
     }
 
-    private fun buildPathForStroke(stroke: InkStroke): Path {
-        val path = Path()
-        val count = stroke.pointCount
-        if (count <= 0) return path
-        val xs = stroke.xPoints
-        val ys = stroke.yPoints
-        path.moveTo(xs[0], ys[0])
-        if (count == 2) {
-            path.lineTo(xs[1], ys[1])
-        } else if (count > 2) {
-            for (i in 1 until count - 1) {
-                val midX = (xs[i] + xs[i + 1]) * 0.5f
-                val midY = (ys[i] + ys[i + 1]) * 0.5f
-                path.quadTo(xs[i], ys[i], midX, midY)
-            }
-            path.lineTo(xs[count - 1], ys[count - 1])
+    private fun trySnapActiveStroke() {
+        if (activeStrokeBuffer.pageIndex < 0 ||
+            activeStrokeBuffer.pointCount < 4 ||
+            shapeSnappedForCurrentStroke
+        ) {
+            return
         }
-        return path
+        val recognized = ShapeRecognizer.recognize(
+            activeStrokeBuffer.xPoints,
+            activeStrokeBuffer.yPoints,
+            activeStrokeBuffer.pointCount
+        ) ?: return
+
+        activeStrokeBuffer.replacePoints(
+            recognized.xPoints,
+            recognized.yPoints,
+            recognized.xPoints.size
+        )
+        shapeSnappedForCurrentStroke = true
+        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        interactionListener?.onShapeSnapped(recognized.type)
+        invalidate()
     }
 
     private fun screenToPageForDraw(
@@ -882,37 +808,60 @@ class PdfCanvasView @JvmOverloads constructor(
         return candidate
     }
 
-    private fun eraseAtScreenPoint(screenX: Float, screenY: Float) {
+    private fun eraseSegmentOnCanvas(sx0: Float, sy0: Float, sx1: Float, sy1: Float) {
         if (layout.pageCount == 0) return
-        val docX = screenToDocumentX(screenX)
-        val docY = screenToDocumentY(screenY)
-        val pageIndex = PdfViewportMath.pageAtDocumentY(layout, docY)
-        val page = layout.pages.getOrNull(pageIndex) ?: return
-        if (docX < page.leftPt - eraserRadiusPt || docX > page.rightPt + eraserRadiusPt ||
-            docY < page.topPt - eraserRadiusPt || docY > page.bottomPt + eraserRadiusPt
-        ) {
-            return
-        }
-        val pageX = (docX - page.leftPt).coerceIn(0f, page.widthPt)
-        val pageY = (docY - page.topPt).coerceIn(0f, page.heightPt)
-        val layer = inkStore.getPageOrNull(pageIndex) ?: return
-        layer.findHitStrokes(pageX, pageY, eraserRadiusPt, hitStrokesTemp)
-        if (hitStrokesTemp.isEmpty()) return
+        val dx = sx1 - sx0
+        val dy = sy1 - sy0
+        val dist = hypot(dx, dy)
+        val stepPx = max(4f, eraserRadiusPt * getEffectiveScale() * 0.45f)
+        val steps = if (dist <= stepPx) 0 else ceil(dist / stepPx).toInt().coerceIn(1, 48)
 
-        val removedList = activeEraseRemovedByPage.getOrPut(pageIndex) { ArrayList(8) }
-        for (i in hitStrokesTemp.indices) {
-            val hit = hitStrokesTemp[i]
-            val removed = layer.removeStrokeById(hit.id)
-            if (removed != null) {
-                removedList.add(removed)
-                strokePathCache.remove(hit.id)
+        removedIdsTemp.clear()
+        for (s in 0..steps) {
+            val t = if (steps == 0) 1f else s.toFloat() / steps
+            val sx = sx0 + dx * t
+            val sy = sy0 + dy * t
+            val docX = screenToDocumentX(sx)
+            val docY = screenToDocumentY(sy)
+            val pageIndex = PdfViewportMath.pageAtDocumentY(layout, docY)
+            val page = layout.pages.getOrNull(pageIndex) ?: continue
+            if (docX < page.leftPt - eraserRadiusPt || docX > page.rightPt + eraserRadiusPt ||
+                docY < page.topPt - eraserRadiusPt || docY > page.bottomPt + eraserRadiusPt
+            ) {
+                continue
             }
+            val layer = inkStore.getPageOrNull(pageIndex) ?: continue
+            if (layer.strokeCount == 0) continue
+
+            if (!eraseBeforeSnapshots.containsKey(pageIndex)) {
+                eraseBeforeSnapshots[pageIndex] = ArrayList(layer.getStrokes())
+            }
+            val pageX = (docX - page.leftPt).coerceIn(0f, page.widthPt)
+            val pageY = (docY - page.topPt).coerceIn(0f, page.heightPt)
+            StrokeEraser.eraseAtPoint(
+                layer = layer,
+                pageX = pageX,
+                pageY = pageY,
+                radiusPt = eraserRadiusPt,
+                mode = activeEraserMode,
+                nextStrokeId = inkStore::nextStrokeId,
+                outRemovedIds = removedIdsTemp
+            )
         }
+
+        for (i in removedIdsTemp.indices) {
+            penRenderer.evictStroke(removedIdsTemp[i])
+        }
+        removedIdsTemp.clear()
     }
 
-    private fun clearActiveEraseMap() {
-        for (list in activeEraseRemovedByPage.values) {
-            list.clear()
+    private fun updateEraserRingColors() {
+        if (activeEraserMode == EraserMode.AREA) {
+            eraserRingFillPaint.color = 0x262563EB.toInt()
+            eraserRingStrokePaint.color = 0xCC1D4ED8.toInt()
+        } else {
+            eraserRingFillPaint.color = 0x26EF4444.toInt()
+            eraserRingStrokePaint.color = 0xCCDC2626.toInt()
         }
     }
 

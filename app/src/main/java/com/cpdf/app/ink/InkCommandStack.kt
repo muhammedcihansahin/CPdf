@@ -18,6 +18,12 @@ sealed interface InkCommand {
         val original: IndexedStroke,
         val replacements: List<InkStroke>
     ) : InkCommand
+
+    data class PageSnapshotDelta(
+        override val pageIndex: Int,
+        val beforeStrokes: List<InkStroke>,
+        val afterStrokes: List<InkStroke>
+    ) : InkCommand
 }
 
 class InkCommandStack(private val maxDepthPerPage: Int = 100) {
@@ -99,6 +105,9 @@ class InkCommandStack(private val maxDepthPerPage: Int = 100) {
             is InkCommand.ReplaceStroke -> {
                 page.replaceStroke(command.original.stroke.id, command.replacements)
             }
+            is InkCommand.PageSnapshotDelta -> {
+                page.setStrokes(command.afterStrokes)
+            }
         }
     }
 
@@ -120,6 +129,9 @@ class InkCommandStack(private val maxDepthPerPage: Int = 100) {
                     page.removeStrokesByIds(replacementIds)
                 }
                 page.addStrokeAt(command.original.index, command.original.stroke)
+            }
+            is InkCommand.PageSnapshotDelta -> {
+                page.setStrokes(command.beforeStrokes)
             }
         }
     }

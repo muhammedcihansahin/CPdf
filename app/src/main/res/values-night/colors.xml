@@ -14,4 +14,11 @@
     <color name="cpdf_mode_erase_text">#FFFFFF</color>
     <color name="cpdf_mode_stylus_bg">#E614B8A6</color>
     <color name="cpdf_mode_stylus_text">#0F172A</color>
+
+    <color name="cpdf_dock_bg">#F01E293B</color>
+    <color name="cpdf_dock_outline">#334155</color>
+    <color name="cpdf_eraser_chip_bg">#450A0A</color>
+    <color name="cpdf_eraser_chip_text">#FCA5A5</color>
+    <color name="cpdf_eraser_area_bg">#172554</color>
+    <color name="cpdf_eraser_area_text">#93C5FD</color>
 </resources>

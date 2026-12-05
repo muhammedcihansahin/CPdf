@@ -44,4 +44,32 @@
     <string name="gesture_settings_grace_seconds">%.1f sn</string>
     <string name="gesture_settings_stylus_direct">S-Pen / Stylus doğrudan yazım</string>
     <string name="gesture_settings_save">Kaydet</string>
+
+    <string name="pen_type_ballpoint">Tükenmez</string>
+    <string name="pen_type_fountain">Dolma</string>
+    <string name="pen_type_highlighter">Fosforlu</string>
+    <string name="eraser_mode_stroke_short">Çizgi</string>
+    <string name="eraser_mode_area_short">Alan</string>
+    <string name="eraser_mode_stroke">Çizgi Silgisi</string>
+    <string name="eraser_mode_area">Alan Silgisi</string>
+    <string name="eraser_mode_stroke_desc">Dokunulan çizgiyi tek hamlede siler.</string>
+    <string name="eraser_mode_area_desc">Silgi alanının geçtiği kısmı keserek böler.</string>
+    <string name="pen_bar_toggle_cd">Favori kalem çubuğunu daralt veya genişlet</string>
+    <string name="pen_bar_settings_cd">Kalem ve silgi ayarları</string>
+    <string name="pen_bar_eraser_cd">Silgi modunu değiştir</string>
+    <string name="pen_settings_title">Kalem ve Silgi Ayarları</string>
+    <string name="pen_settings_type_label">Kalem Tipi</string>
+    <string name="pen_settings_color_label">Renk</string>
+    <string name="pen_settings_width_label">Kalınlık</string>
+    <string name="pen_settings_width_format">%.1f pt</string>
+    <string name="pen_settings_eraser_label">Silgi Modu (3× dokun-sürükle / S-Pen tuşu)</string>
+    <string name="pen_settings_eraser_size_label">Silgi Boyutu</string>
+    <string name="pen_settings_save">Kaydet</string>
+    <string name="pen_settings_add_favorite">Favori Ekle</string>
+    <string name="pen_settings_delete">Sil</string>
+    <string name="shape_snapped_line">Şekil: Düz Çizgi</string>
+    <string name="shape_snapped_circle">Şekil: Daire</string>
+    <string name="shape_snapped_ellipse">Şekil: Elips</string>
+    <string name="shape_snapped_rectangle">Şekil: Dikdörtgen</string>
+    <string name="shape_snapped_triangle">Şekil: Üçgen</string>
 </resources>

@@ -99,6 +99,12 @@ class PageInkLayer(val pageIndex: Int) {
         }
     }
 
+    fun setStrokes(newStrokes: List<InkStroke>) {
+        strokes.clear()
+        strokes.addAll(newStrokes)
+        isDirty = true
+    }
+
     fun clear() {
         if (strokes.isNotEmpty()) {
             strokes.clear()

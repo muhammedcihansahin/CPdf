@@ -106,6 +106,18 @@
             tools:text="Kaydırma" />
     </com.google.android.material.card.MaterialCardView>
 
+    <com.cpdf.app.editor.FavoritePensBarView
+        android:id="@+id/favoritePensBar"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="12dp"
+        android:layout_marginBottom="8dp"
+        android:visibility="gone"
+        app:layout_constraintBottom_toTopOf="@id/bottomControls"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        tools:visibility="visible" />
+
     <LinearLayout
         android:id="@+id/bottomControls"
         android:layout_width="0dp"

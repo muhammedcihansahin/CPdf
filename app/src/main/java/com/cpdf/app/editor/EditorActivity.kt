@@ -21,6 +21,10 @@ import com.cpdf.app.R
 import com.cpdf.app.databinding.ActivityEditorBinding
 import com.cpdf.app.ink.DocumentInkStore
 import com.cpdf.app.ink.InkCommandStack
+import com.cpdf.app.ink.PenPreset
+import com.cpdf.app.ink.PenPresets
+import com.cpdf.app.ink.ShapeType
+import com.cpdf.app.model.EraserMode
 import com.cpdf.app.model.GestureAction
 import com.cpdf.app.model.GestureConfig
 import com.cpdf.app.pdf.PdfDocumentSession
@@ -48,6 +52,11 @@ class EditorActivity : AppCompatActivity() {
     private var commandStack = InkCommandStack()
     private var gestureConfig = GestureConfig()
 
+    private var favoritePresets: List<PenPreset> = PenPresets.defaultFavorites()
+    private var selectedPenIndex: Int = 0
+    private var activeEraserMode: EraserMode = EraserMode.STROKE
+    private var eraserRadiusPt: Float = PdfCanvasView.DEFAULT_ERASER_RADIUS_PT
+
     private var totalPages = 0
     private var currentPageIndex = 0
     private var syncingSlider = false
@@ -74,8 +83,7 @@ class EditorActivity : AppCompatActivity() {
             insets
         }
 
-        gestureConfig = loadGestureConfig()
-        binding.pdfCanvasView.updateGestureConfig(gestureConfig)
+        loadAndApplyPreferences()
         binding.pdfCanvasView.setInkState(inkStore, commandStack)
 
         setupUiCallbacks()
@@ -107,6 +115,35 @@ class EditorActivity : AppCompatActivity() {
         binding.btnGestureSettings.setOnClickListener { showGestureSettingsDialog() }
         binding.cardModeIndicator.setOnClickListener { showGestureSettingsDialog() }
 
+        binding.favoritePensBar.listener = object : FavoritePensBarView.Listener {
+            override fun onPenPresetSelected(index: Int, preset: PenPreset) {
+                selectedPenIndex = index
+                saveToolPreferences()
+                binding.pdfCanvasView.applyPenPreset(preset)
+            }
+
+            override fun onEditPenPresetRequested(index: Int, preset: PenPreset) {
+                openPenSettingsSheet(index)
+            }
+
+            override fun onEraserModeToggled(newMode: EraserMode) {
+                activeEraserMode = newMode
+                saveToolPreferences()
+                binding.pdfCanvasView.activeEraserMode = newMode
+            }
+
+            override fun onOpenSettingsRequested() {
+                openPenSettingsSheet(selectedPenIndex)
+            }
+
+            override fun onCollapseToggled(collapsed: Boolean) {
+                getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_PEN_BAR_COLLAPSED, collapsed)
+                    .apply()
+            }
+        }
+
         binding.pdfCanvasView.viewportListener = object : PdfCanvasView.ViewportListener {
             override fun onViewportChanged(currentPage: Int, pageCount: Int, zoomPercent: Int) {
                 currentPageIndex = currentPage
@@ -137,7 +174,7 @@ class EditorActivity : AppCompatActivity() {
                 lastModeIsStylus = isStylus
                 lastModeGraceRemainingMs = graceRemainingMs
                 if (showingTransientNotice) {
-                    if (action != GestureAction.IDLE) {
+                    if (action != GestureAction.IDLE && action != GestureAction.DRAW_GRACE) {
                         binding.tvModeIndicator.removeCallbacks(restoreModeRunnable)
                         showingTransientNotice = false
                         renderModePill(action, isStylus, graceRemainingMs)
@@ -148,7 +185,36 @@ class EditorActivity : AppCompatActivity() {
             }
 
             override fun onUndoRedoApplied(isUndo: Boolean, applied: Boolean) {
-                showTransientUndoRedoStatus(isUndo, applied)
+                val messageRes = when {
+                    isUndo && applied -> R.string.editor_undo_applied
+                    !isUndo && applied -> R.string.editor_redo_applied
+                    isUndo -> R.string.editor_undo_empty
+                    else -> R.string.editor_redo_empty
+                }
+                val bgRes = if (applied) R.color.cpdf_mode_draw_bg else R.color.cpdf_mode_scroll_bg
+                val textRes = if (applied) R.color.cpdf_mode_draw_text else R.color.cpdf_mode_scroll_text
+                showTransientPillNotice(
+                    message = getString(messageRes),
+                    bgRes = bgRes,
+                    textRes = textRes,
+                    durationMs = UNDO_NOTICE_DURATION_MS
+                )
+            }
+
+            override fun onShapeSnapped(shapeType: ShapeType) {
+                val labelRes = when (shapeType) {
+                    ShapeType.LINE -> R.string.shape_snapped_line
+                    ShapeType.CIRCLE -> R.string.shape_snapped_circle
+                    ShapeType.ELLIPSE -> R.string.shape_snapped_ellipse
+                    ShapeType.RECTANGLE -> R.string.shape_snapped_rectangle
+                    ShapeType.TRIANGLE -> R.string.shape_snapped_triangle
+                }
+                showTransientPillNotice(
+                    message = getString(labelRes),
+                    bgRes = R.color.cpdf_mode_stylus_bg,
+                    textRes = R.color.cpdf_mode_stylus_text,
+                    durationMs = SHAPE_NOTICE_DURATION_MS
+                )
             }
         }
 
@@ -158,6 +224,74 @@ class EditorActivity : AppCompatActivity() {
                 binding.pdfCanvasView.scrollToPage(targetIndex)
             }
         }
+    }
+
+    private fun openPenSettingsSheet(editingIndex: Int) {
+        val safeIdx = editingIndex.coerceIn(0, favoritePresets.lastIndex)
+        PenSettingsSheet(
+            context = this,
+            presets = favoritePresets,
+            editingIndex = safeIdx,
+            initialEraserMode = activeEraserMode,
+            initialEraserRadiusPt = eraserRadiusPt,
+            callbacks = object : PenSettingsSheet.Callbacks {
+                override fun onSavePreset(
+                    index: Int,
+                    updated: PenPreset,
+                    eraserMode: EraserMode,
+                    eraserRadiusPt: Float
+                ) {
+                    val mutable = favoritePresets.toMutableList()
+                    if (index in mutable.indices) {
+                        mutable[index] = updated
+                    }
+                    applyUpdatedToolState(mutable, index, eraserMode, eraserRadiusPt)
+                }
+
+                override fun onAddPreset(
+                    created: PenPreset,
+                    eraserMode: EraserMode,
+                    eraserRadiusPt: Float
+                ) {
+                    val mutable = favoritePresets.toMutableList()
+                    if (mutable.size < PenPresets.MAX_FAVORITES) {
+                        mutable.add(created)
+                        applyUpdatedToolState(mutable, mutable.lastIndex, eraserMode, eraserRadiusPt)
+                    }
+                }
+
+                override fun onDeletePreset(
+                    index: Int,
+                    eraserMode: EraserMode,
+                    eraserRadiusPt: Float
+                ) {
+                    val mutable = favoritePresets.toMutableList()
+                    if (mutable.size > 1 && index in mutable.indices) {
+                        mutable.removeAt(index)
+                    }
+                    val nextSelected = index.coerceIn(0, mutable.lastIndex)
+                    applyUpdatedToolState(mutable, nextSelected, eraserMode, eraserRadiusPt)
+                }
+            }
+        ).show()
+    }
+
+    private fun applyUpdatedToolState(
+        newPresets: List<PenPreset>,
+        newSelectedIndex: Int,
+        newEraserMode: EraserMode,
+        newEraserRadiusPt: Float
+    ) {
+        favoritePresets = newPresets.ifEmpty { PenPresets.defaultFavorites() }
+        selectedPenIndex = newSelectedIndex.coerceIn(0, favoritePresets.lastIndex)
+        activeEraserMode = newEraserMode
+        eraserRadiusPt = newEraserRadiusPt.coerceIn(6f, 32f)
+
+        saveToolPreferences()
+        binding.favoritePensBar.setState(favoritePresets, selectedPenIndex, activeEraserMode)
+        binding.pdfCanvasView.applyPenPreset(favoritePresets[selectedPenIndex])
+        binding.pdfCanvasView.activeEraserMode = activeEraserMode
+        binding.pdfCanvasView.eraserRadiusPt = eraserRadiusPt
     }
 
     private fun renderModePill(
@@ -214,22 +348,18 @@ class EditorActivity : AppCompatActivity() {
         binding.tvModeIndicator.setTextColor(ContextCompat.getColor(this, textColorRes))
     }
 
-    private fun showTransientUndoRedoStatus(isUndo: Boolean, applied: Boolean) {
+    private fun showTransientPillNotice(
+        message: String,
+        bgRes: Int,
+        textRes: Int,
+        durationMs: Long
+    ) {
         binding.tvModeIndicator.removeCallbacks(restoreModeRunnable)
         showingTransientNotice = true
-        val messageRes = when {
-            isUndo && applied -> R.string.editor_undo_applied
-            !isUndo && applied -> R.string.editor_redo_applied
-            isUndo -> R.string.editor_undo_empty
-            else -> R.string.editor_redo_empty
-        }
-        val bgRes = if (applied) R.color.cpdf_mode_draw_bg else R.color.cpdf_mode_scroll_bg
-        val textRes = if (applied) R.color.cpdf_mode_draw_text else R.color.cpdf_mode_scroll_text
-
-        binding.tvModeIndicator.text = getString(messageRes)
+        binding.tvModeIndicator.text = message
         binding.cardModeIndicator.setCardBackgroundColor(ContextCompat.getColor(this, bgRes))
         binding.tvModeIndicator.setTextColor(ContextCompat.getColor(this, textRes))
-        binding.tvModeIndicator.postDelayed(restoreModeRunnable, UNDO_NOTICE_DURATION_MS)
+        binding.tvModeIndicator.postDelayed(restoreModeRunnable, durationMs)
     }
 
     private fun openPdfAsync(uri: Uri) {
@@ -276,6 +406,7 @@ class EditorActivity : AppCompatActivity() {
         binding.errorContainer.visibility = View.GONE
         binding.pdfCanvasView.visibility = View.VISIBLE
         binding.cardModeIndicator.visibility = View.VISIBLE
+        binding.favoritePensBar.visibility = View.VISIBLE
         binding.bottomControls.visibility = View.VISIBLE
         renderModePill(GestureAction.IDLE, isStylus = false, graceRemainingMs = 0L)
 
@@ -298,6 +429,7 @@ class EditorActivity : AppCompatActivity() {
         binding.loadingContainer.visibility = View.VISIBLE
         binding.errorContainer.visibility = View.GONE
         binding.cardModeIndicator.visibility = View.GONE
+        binding.favoritePensBar.visibility = View.GONE
         binding.bottomControls.visibility = View.GONE
     }
 
@@ -305,6 +437,7 @@ class EditorActivity : AppCompatActivity() {
         binding.loadingContainer.visibility = View.GONE
         binding.pdfCanvasView.visibility = View.GONE
         binding.cardModeIndicator.visibility = View.GONE
+        binding.favoritePensBar.visibility = View.GONE
         binding.bottomControls.visibility = View.GONE
         binding.errorContainer.visibility = View.VISIBLE
         binding.tvErrorMessage.text = message
@@ -385,14 +518,34 @@ class EditorActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadGestureConfig(): GestureConfig {
+    private fun loadAndApplyPreferences() {
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         val graceMs = prefs.getLong(KEY_DRAW_GRACE_MS, 800L).coerceIn(0L, 5000L)
         val stylusDirect = prefs.getBoolean(KEY_STYLUS_DIRECT, true)
-        return GestureConfig(
+        gestureConfig = GestureConfig(
             drawGraceWindowMs = graceMs,
             stylusDirectWrite = stylusDirect
         )
+
+        favoritePresets = PenPresets.decode(prefs.getString(KEY_FAVORITE_PRESETS, null))
+        selectedPenIndex = prefs.getInt(KEY_SELECTED_PEN_INDEX, 0)
+            .coerceIn(0, favoritePresets.lastIndex)
+        activeEraserMode = runCatching {
+            EraserMode.valueOf(
+                prefs.getString(KEY_ERASER_MODE, EraserMode.STROKE.name) ?: EraserMode.STROKE.name
+            )
+        }.getOrDefault(EraserMode.STROKE)
+        eraserRadiusPt = prefs.getFloat(KEY_ERASER_RADIUS_PT, PdfCanvasView.DEFAULT_ERASER_RADIUS_PT)
+            .coerceIn(6f, 32f)
+        val barCollapsed = prefs.getBoolean(KEY_PEN_BAR_COLLAPSED, false)
+
+        binding.pdfCanvasView.updateGestureConfig(gestureConfig)
+        binding.pdfCanvasView.applyPenPreset(favoritePresets[selectedPenIndex])
+        binding.pdfCanvasView.activeEraserMode = activeEraserMode
+        binding.pdfCanvasView.eraserRadiusPt = eraserRadiusPt
+
+        binding.favoritePensBar.setState(favoritePresets, selectedPenIndex, activeEraserMode)
+        binding.favoritePensBar.setCollapsed(barCollapsed)
     }
 
     private fun saveGestureConfig(config: GestureConfig) {
@@ -400,6 +553,16 @@ class EditorActivity : AppCompatActivity() {
             .edit()
             .putLong(KEY_DRAW_GRACE_MS, config.drawGraceWindowMs)
             .putBoolean(KEY_STYLUS_DIRECT, config.stylusDirectWrite)
+            .apply()
+    }
+
+    private fun saveToolPreferences() {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            .edit()
+            .putString(KEY_FAVORITE_PRESETS, PenPresets.encode(favoritePresets))
+            .putInt(KEY_SELECTED_PEN_INDEX, selectedPenIndex)
+            .putString(KEY_ERASER_MODE, activeEraserMode.name)
+            .putFloat(KEY_ERASER_RADIUS_PT, eraserRadiusPt)
             .apply()
     }
 
@@ -472,7 +635,13 @@ class EditorActivity : AppCompatActivity() {
         private const val PREFS_NAME = "cpdf_prefs"
         private const val KEY_DRAW_GRACE_MS = "draw_grace_window_ms"
         private const val KEY_STYLUS_DIRECT = "stylus_direct_write"
+        private const val KEY_FAVORITE_PRESETS = "favorite_pen_presets"
+        private const val KEY_SELECTED_PEN_INDEX = "selected_pen_index"
+        private const val KEY_ERASER_MODE = "active_eraser_mode"
+        private const val KEY_ERASER_RADIUS_PT = "eraser_radius_pt"
+        private const val KEY_PEN_BAR_COLLAPSED = "pen_bar_collapsed"
         private const val UNDO_NOTICE_DURATION_MS = 750L
+        private const val SHAPE_NOTICE_DURATION_MS = 900L
 
         fun createIntent(context: Context, pdfUri: Uri): Intent {
             return Intent(context, EditorActivity::class.java).apply {

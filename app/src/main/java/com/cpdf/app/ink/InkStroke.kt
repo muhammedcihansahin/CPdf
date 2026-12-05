@@ -195,6 +195,40 @@ class InkStrokeBuffer(initialCapacity: Int = 256) {
         return true
     }
 
+    fun replacePoints(
+        xs: FloatArray,
+        ys: FloatArray,
+        count: Int,
+        pressure: Float = 0.85f
+    ) {
+        if (pageIndex < 0 || count <= 0) return
+        ensureCapacity(count)
+        val clampedPressure = pressure.coerceIn(0.05f, 1.5f)
+        val totalDuration = if (pointCount > 0) max(1f, timestamps[pointCount - 1]) else (count * 8f)
+        var loX = Float.POSITIVE_INFINITY
+        var loY = Float.POSITIVE_INFINITY
+        var hiX = Float.NEGATIVE_INFINITY
+        var hiY = Float.NEGATIVE_INFINITY
+        val denom = max(1, count - 1)
+        for (i in 0 until count) {
+            val px = xs[i]
+            val py = ys[i]
+            xPoints[i] = px
+            yPoints[i] = py
+            pressures[i] = clampedPressure
+            timestamps[i] = totalDuration * (i.toFloat() / denom)
+            loX = min(loX, px)
+            hiX = max(hiX, px)
+            loY = min(loY, py)
+            hiY = max(hiY, py)
+        }
+        pointCount = count
+        minX = loX
+        minY = loY
+        maxX = hiX
+        maxY = hiY
+    }
+
     fun toImmutableStroke(): InkStroke {
         val count = pointCount
         require(count > 0 && pageIndex >= 0) { "Cannot commit empty InkStrokeBuffer" }
