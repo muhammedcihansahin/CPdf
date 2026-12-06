@@ -77,6 +77,20 @@
                     android:padding="5dp"
                     android:src="@drawable/ic_bookmark_outline"
                     app:tint="?android:attr/textColorSecondary" />
+
+                <ImageButton
+                    android:id="@+id/btnThumbDeleteNote"
+                    android:layout_width="26dp"
+                    android:layout_height="26dp"
+                    android:layout_gravity="bottom|end"
+                    android:layout_margin="4dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/note_page_delete_cd"
+                    android:padding="5dp"
+                    android:src="@drawable/ic_delete"
+                    android:visibility="gone"
+                    app:tint="#DC2626"
+                    tools:visibility="visible" />
             </FrameLayout>
         </androidx.constraintlayout.widget.ConstraintLayout>
 

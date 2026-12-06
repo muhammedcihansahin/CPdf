@@ -227,4 +227,40 @@
     <string name="lasso_color_dialog_title">Seçim Rengini Değiştir</string>
     <string name="lasso_width_dialog_title">Seçim Kalınlığını Değiştir</string>
     <string name="lasso_apply_button">Uygula</string>
+
+    <string name="page_nav_add_note_button">+ Not</string>
+    <string name="page_nav_note_label_format">%1$d · Not</string>
+    <string name="note_page_delete_cd">Not sayfasını sil</string>
+    <string name="editor_menu_insert_note_page">Not Sayfası Ekle…</string>
+    <string name="editor_menu_delete_note_page">Bu Not Sayfasını Sil</string>
+    <string name="note_insert_dialog_title">Sanal Not Sayfası Ekle</string>
+    <string name="note_insert_position_label">Ekleme Konumu</string>
+    <string name="note_insert_after_current">Geçerli sayfanın sonrasına (Sayfa %1$d arkasına)</string>
+    <string name="note_insert_before_current">Geçerli sayfanın öncesine (Sayfa %1$d önüne)</string>
+    <string name="note_insert_template_label">Kağıt Şablonu</string>
+    <string name="note_template_lined">Çizgili</string>
+    <string name="note_template_grid">Kareli</string>
+    <string name="note_template_dots">Noktalı</string>
+    <string name="note_template_blank">Boş Beyaz</string>
+    <string name="note_insert_confirm">Sayfa Ekle</string>
+    <string name="note_insert_notice_format">Not sayfası eklendi (%1$d / %2$d)</string>
+    <string name="note_delete_dialog_title">Not Sayfasını Sil</string>
+    <string name="note_delete_dialog_message">Bu sanal not sayfası ve üzerindeki tüm el yazısı çizimleri silinecektir. Orijinal PDF sayfalarına dokunulmaz.</string>
+    <string name="note_delete_confirm">Sil</string>
+    <string name="note_delete_notice">Not sayfası silindi</string>
+
+    <string name="library_backup_cd">Yedekleme ve geri yükleme</string>
+    <string name="backup_menu_export">Yedek Dışa Aktar (.cpink)</string>
+    <string name="backup_menu_import">Yedekten Geri Yükle (.cpink)</string>
+    <string name="backup_export_progress_title">Yedek Oluşturuluyor</string>
+    <string name="backup_export_progress_message">Kütüphane klasörleri ve el yazısı sidecar verileri .cpink paketine yazılıyor…</string>
+    <string name="backup_export_success_title">Yedekleme Tamamlandı</string>
+    <string name="backup_export_success_message">%1$d klasör, %2$d belge kaydı ve %3$d not/sayfa verisi başarıyla dışa aktarıldı.</string>
+    <string name="backup_export_failed">Yedek dosyası oluşturulamadı.</string>
+    <string name="backup_import_progress_title">Yedek Geri Yükleniyor</string>
+    <string name="backup_import_progress_message">.cpink paketi doğrulanıyor ve veriler çakışma güvenli şekilde birleştiriliyor…</string>
+    <string name="backup_import_success_title">Geri Yükleme Tamamlandı</string>
+    <string name="backup_import_success_message">Yedek (v%1$s) başarıyla içe aktarıldı:\n• Eklenen klasör: %2$d\n• Yeni/güncellenen belge: %3$d / %4$d\n• Birleştirilen notlu sayfa: %5$d\n• Yer imi / ara not haritası: %6$d / %7$d\n\nYeni cihazda PDF dosya konumları farklıysa belgeye dokunup "Yeniden Bağla" ile notlarınızı koruyarak eşleştirebilirsiniz.</string>
+    <string name="backup_import_failed">Geçerli bir CPdf .cpink yedek dosyası okunamadı veya dosya bozuk.</string>
+    <string name="backup_ok_button">Tamam</string>
 </resources>

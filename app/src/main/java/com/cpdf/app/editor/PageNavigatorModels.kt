@@ -10,7 +10,8 @@ data class PageThumbnailEntry(
     val pageIndex: Int,
     val isCurrent: Boolean,
     val isBookmarked: Boolean,
-    val isAnnotated: Boolean
+    val isAnnotated: Boolean,
+    val isVirtualNote: Boolean = false
 )
 
 object PageNavigatorFilterMath {
@@ -36,7 +37,8 @@ object PageNavigatorFilterMath {
         currentPageIndex: Int,
         bookmarkedPages: Set<Int>,
         annotatedPages: Set<Int>,
-        filter: PageNavigatorFilter
+        filter: PageNavigatorFilter,
+        virtualNotePages: Set<Int> = emptySet()
     ): List<PageThumbnailEntry> {
         if (totalPages <= 0) return emptyList()
         val result = ArrayList<PageThumbnailEntry>()
@@ -48,7 +50,8 @@ object PageNavigatorFilterMath {
                             pageIndex = i,
                             isCurrent = i == currentPageIndex,
                             isBookmarked = i in bookmarkedPages,
-                            isAnnotated = i in annotatedPages
+                            isAnnotated = i in annotatedPages,
+                            isVirtualNote = i in virtualNotePages
                         )
                     )
                 }
@@ -61,7 +64,8 @@ object PageNavigatorFilterMath {
                             pageIndex = i,
                             isCurrent = i == currentPageIndex,
                             isBookmarked = true,
-                            isAnnotated = i in annotatedPages
+                            isAnnotated = i in annotatedPages,
+                            isVirtualNote = i in virtualNotePages
                         )
                     )
                 }
@@ -74,7 +78,8 @@ object PageNavigatorFilterMath {
                             pageIndex = i,
                             isCurrent = i == currentPageIndex,
                             isBookmarked = i in bookmarkedPages,
-                            isAnnotated = true
+                            isAnnotated = true,
+                            isVirtualNote = i in virtualNotePages
                         )
                     )
                 }

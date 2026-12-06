@@ -34,6 +34,14 @@
             android:textStyle="bold" />
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnNavigatorAddNote"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:text="@string/page_nav_add_note_button"
+            android:textSize="13sp" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btnNavigatorGoToPage"
             style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"

@@ -44,6 +44,8 @@ import com.cpdf.app.library.LibraryRepository
 import com.cpdf.app.model.EraserMode
 import com.cpdf.app.model.GestureAction
 import com.cpdf.app.model.GestureConfig
+import com.cpdf.app.pdf.NoteInsertPosition
+import com.cpdf.app.pdf.NotePageTemplate
 import com.cpdf.app.pdf.PdfDocumentSession
 import com.cpdf.app.pdf.PdfRenderCoordinator
 import com.cpdf.app.pdf.PdfTileCache
@@ -380,7 +382,10 @@ class EditorActivity : AppCompatActivity() {
             override fun onInkModified(pageIndex: Int) {
                 hasModifiedInkInSession = true
                 if (pageIndex in savedPagesOnDisk && pageIndex !in loadedOrLoadingPages) {
-                    ensurePagesLoadedAround(pageIndex..pageIndex)
+                    val displayIdx = documentSession?.displayIndexForStorageId(pageIndex) ?: pageIndex
+                    if (displayIdx >= 0) {
+                        ensurePagesLoadedAround(displayIdx..displayIdx)
+                    }
                 }
                 scheduleAutoSave()
             }
@@ -562,9 +567,13 @@ class EditorActivity : AppCompatActivity() {
 
     private fun openPdfAsync(uri: Uri) {
         showLoading()
+        val docKey = InkSidecarRepository.computeDocumentKey(uri.toString())
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { PdfDocumentSession.open(applicationContext, uri) }
+                runCatching {
+                    val noteManifest = sidecarRepository.loadNoteManifest(docKey)
+                    PdfDocumentSession.open(applicationContext, uri, noteManifest)
+                }
             }
             if (isFinishing || isDestroyed) {
                 result.getOrNull()?.close()
@@ -676,15 +685,16 @@ class EditorActivity : AppCompatActivity() {
 
     private fun ensurePagesLoadedAround(visibleRange: IntRange) {
         val docKey = currentDocumentKey ?: return
+        val session = documentSession ?: return
         if (visibleRange.isEmpty() || totalPages <= 0) return
 
         val start = (visibleRange.first - 1).coerceAtLeast(0)
         val end = (visibleRange.last + 1).coerceAtMost(totalPages - 1)
         val toLoad = ArrayList<Int>(4)
-        for (p in start..end) {
-            if (p in savedPagesOnDisk && p !in loadedOrLoadingPages) {
-                loadedOrLoadingPages.add(p)
-                toLoad.add(p)
+        for (displayIdx in start..end) {
+            val storageId = session.storagePageIdFor(displayIdx)
+            if (storageId in savedPagesOnDisk && loadedOrLoadingPages.add(storageId)) {
+                toLoad.add(storageId)
             }
         }
         if (toLoad.isEmpty()) return
@@ -692,10 +702,10 @@ class EditorActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val loadedMap = withContext(Dispatchers.IO) {
                 val map = HashMap<Int, List<InkStroke>>(toLoad.size)
-                for (p in toLoad) {
-                    val strokes = sidecarRepository.loadPage(docKey, p)
+                for (storageId in toLoad) {
+                    val strokes = sidecarRepository.loadPage(docKey, storageId)
                     if (strokes.isNotEmpty()) {
-                        map[p] = strokes
+                        map[storageId] = strokes
                     }
                 }
                 map
@@ -703,14 +713,14 @@ class EditorActivity : AppCompatActivity() {
             if (isFinishing || isDestroyed || currentDocumentKey != docKey) return@launch
 
             var maxStrokeId = 0L
-            for ((pageIdx, strokes) in loadedMap) {
-                inkStore.getOrCreatePage(pageIdx).loadPersistedStrokes(strokes)
+            for ((storageId, strokes) in loadedMap) {
+                inkStore.getOrCreatePage(storageId).loadPersistedStrokes(strokes)
                 for (i in strokes.indices) {
                     if (strokes[i].id > maxStrokeId) {
                         maxStrokeId = strokes[i].id
                     }
                 }
-                binding.pdfCanvasView.notifySidecarPageLoaded(pageIdx)
+                binding.pdfCanvasView.notifySidecarPageLoaded(storageId)
             }
             if (maxStrokeId > 0L) {
                 inkStore.ensureStrokeIdFloor(maxStrokeId + 1L)
@@ -1256,22 +1266,36 @@ class EditorActivity : AppCompatActivity() {
     }
 
     private fun showMoreOptionsMenu(anchor: View) {
+        val session = documentSession
+        val isNotePage = session != null && session.isVirtualNotePage(currentPageIndex)
         PopupMenu(this, anchor).apply {
-            if (documentSession != null && totalPages > 0) {
+            if (session != null && totalPages > 0) {
                 menu.add(0, MENU_MORE_PAGE_GRID, 0, R.string.editor_menu_page_grid)
+                menu.add(0, MENU_MORE_INSERT_NOTE, 1, R.string.editor_menu_insert_note_page)
+            }
+            if (isNotePage) {
+                menu.add(0, MENU_MORE_DELETE_NOTE, 2, R.string.editor_menu_delete_note_page)
             }
             if (totalPages > 1) {
-                menu.add(0, MENU_MORE_GOTO, 1, R.string.editor_menu_go_to_page)
+                menu.add(0, MENU_MORE_GOTO, 3, R.string.editor_menu_go_to_page)
             }
-            if (documentSession != null) {
-                menu.add(0, MENU_MORE_EXPORT, 2, R.string.editor_menu_export_pdf)
+            if (session != null) {
+                menu.add(0, MENU_MORE_EXPORT, 4, R.string.editor_menu_export_pdf)
             }
-            menu.add(0, MENU_MORE_GESTURE_SETTINGS, 3, R.string.editor_menu_gesture_settings)
-            menu.add(0, MENU_MORE_GESTURE_GUIDE, 4, R.string.editor_menu_gesture_guide)
+            menu.add(0, MENU_MORE_GESTURE_SETTINGS, 5, R.string.editor_menu_gesture_settings)
+            menu.add(0, MENU_MORE_GESTURE_GUIDE, 6, R.string.editor_menu_gesture_guide)
             setOnMenuItemClickListener { item ->
                 when (item.itemId) {
                     MENU_MORE_PAGE_GRID -> {
                         openPageNavigatorSheet()
+                        true
+                    }
+                    MENU_MORE_INSERT_NOTE -> {
+                        showInsertNotePageDialog(currentPageIndex)
+                        true
+                    }
+                    MENU_MORE_DELETE_NOTE -> {
+                        confirmDeleteVirtualNotePage(currentPageIndex)
                         true
                     }
                     MENU_MORE_GOTO -> {
@@ -1301,19 +1325,25 @@ class EditorActivity : AppCompatActivity() {
         val session = documentSession ?: return
         if (totalPages <= 0) return
 
-        val inMemoryCounts = buildInMemoryStrokeCounts()
-        val effectiveAnnotated = PageNavigatorFilterMath.resolveEffectiveAnnotatedPages(
+        val effectiveAnnotatedStorageIds = PageNavigatorFilterMath.resolveEffectiveAnnotatedPages(
             savedOnDisk = savedPagesOnDisk,
-            inMemoryStrokeCounts = inMemoryCounts
+            inMemoryStrokeCounts = buildInMemoryStrokeCounts()
         )
+        val annotatedDisplayPages = HashSet<Int>(effectiveAnnotatedStorageIds.size)
+        for (storageId in effectiveAnnotatedStorageIds) {
+            val displayIdx = session.displayIndexForStorageId(storageId)
+            if (displayIdx in 0 until totalPages) {
+                annotatedDisplayPages.add(displayIdx)
+            }
+        }
 
         PageNavigatorSheet(
             context = this,
             session = session,
             tileCache = tileCache,
             currentPageIndex = currentPageIndex.coerceIn(0, totalPages - 1),
-            initialBookmarks = bookmarkedPages,
-            annotatedPages = effectiveAnnotated,
+            initialBookmarks = getBookmarkedDisplayIndices(),
+            annotatedPages = annotatedDisplayPages,
             readingFilterMode = readingFilterMode,
             callbacks = object : PageNavigatorSheet.Callbacks {
                 override fun onPageSelected(pageIndex: Int) {
@@ -1327,16 +1357,221 @@ class EditorActivity : AppCompatActivity() {
                 override fun onGoToPageRequested() {
                     showGoToPageDialog()
                 }
+
+                override fun onInsertNoteRequested() {
+                    showInsertNotePageDialog(currentPageIndex)
+                }
+
+                override fun onDeleteNoteRequested(pageIndex: Int) {
+                    confirmDeleteVirtualNotePage(pageIndex)
+                }
             }
         ).show()
     }
 
-    private fun toggleBookmarkForPage(pageIndex: Int, showNotice: Boolean): Set<Int> {
-        if (pageIndex !in 0 until totalPages) return LinkedHashSet(bookmarkedPages)
-        val docKey = currentDocumentKey ?: return LinkedHashSet(bookmarkedPages)
+    private fun showInsertNotePageDialog(referenceDisplayIndex: Int) {
+        val session = documentSession ?: return
+        val docKey = currentDocumentKey ?: return
+        if (totalPages <= 0) return
 
-        val added = if (!bookmarkedPages.add(pageIndex)) {
-            bookmarkedPages.remove(pageIndex)
+        val refDisplay = referenceDisplayIndex.coerceIn(0, totalPages - 1)
+        val dp = resources.displayMetrics.density
+        val padH = (24 * dp).roundToInt()
+        val padV = (12 * dp).roundToInt()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padH, padV, padH, (4 * dp).roundToInt())
+        }
+
+        val posLabel = TextView(this).apply {
+            setText(R.string.note_insert_position_label)
+            textSize = 13f
+            alpha = 0.78f
+            setPadding(0, 0, 0, (4 * dp).roundToInt())
+        }
+        val posGroup = RadioGroup(this)
+        val rbAfter = RadioButton(this).apply {
+            id = View.generateViewId()
+            text = getString(R.string.note_insert_after_current, refDisplay + 1)
+        }
+        val rbBefore = RadioButton(this).apply {
+            id = View.generateViewId()
+            text = getString(R.string.note_insert_before_current, refDisplay + 1)
+        }
+        posGroup.addView(rbAfter)
+        posGroup.addView(rbBefore)
+        posGroup.check(rbAfter.id)
+
+        val tmplLabel = TextView(this).apply {
+            setText(R.string.note_insert_template_label)
+            textSize = 13f
+            alpha = 0.78f
+            setPadding(0, (12 * dp).roundToInt(), 0, (4 * dp).roundToInt())
+        }
+        val tmplGroup = RadioGroup(this)
+        val rbLined = RadioButton(this).apply {
+            id = View.generateViewId()
+            setText(R.string.note_template_lined)
+        }
+        val rbGrid = RadioButton(this).apply {
+            id = View.generateViewId()
+            setText(R.string.note_template_grid)
+        }
+        val rbDots = RadioButton(this).apply {
+            id = View.generateViewId()
+            setText(R.string.note_template_dots)
+        }
+        val rbBlank = RadioButton(this).apply {
+            id = View.generateViewId()
+            setText(R.string.note_template_blank)
+        }
+        tmplGroup.addView(rbLined)
+        tmplGroup.addView(rbGrid)
+        tmplGroup.addView(rbDots)
+        tmplGroup.addView(rbBlank)
+        tmplGroup.check(rbLined.id)
+
+        container.addView(posLabel)
+        container.addView(posGroup)
+        container.addView(tmplLabel)
+        container.addView(tmplGroup)
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.note_insert_dialog_title)
+            .setView(container)
+            .setPositiveButton(R.string.note_insert_confirm) { _, _ ->
+                val position = if (posGroup.checkedRadioButtonId == rbBefore.id) {
+                    NoteInsertPosition.BEFORE
+                } else {
+                    NoteInsertPosition.AFTER
+                }
+                val template = when (tmplGroup.checkedRadioButtonId) {
+                    rbGrid.id -> NotePageTemplate.GRID
+                    rbDots.id -> NotePageTemplate.DOTS
+                    rbBlank.id -> NotePageTemplate.BLANK
+                    else -> NotePageTemplate.LINED
+                }
+                val insertResult = session.insertVirtualNotePage(
+                    referenceDisplayIndex = refDisplay,
+                    position = position,
+                    template = template
+                )
+                hasModifiedInkInSession = true
+                totalPages = session.pageCount
+                val insertedIdx = insertResult.insertedDisplayIndex
+                currentPageIndex = insertedIdx
+                val totalSnapshot = totalPages
+                if (totalPages > 1 && !isFullscreen) {
+                    binding.fastPageScrubber.visibility = View.VISIBLE
+                }
+                binding.pdfCanvasView.refreshDocumentLayout(insertedIdx)
+                updateCurrentPageBookmarkUi()
+
+                lifecycleScope.launch(NonCancellable) {
+                    withContext(Dispatchers.IO) {
+                        sidecarRepository.saveNoteManifest(docKey, insertResult.manifest)
+                        val annotatedCount = sidecarRepository.getAnnotatedPageCount(docKey)
+                        libraryRepository.updateReadingProgress(
+                            documentKey = docKey,
+                            lastPageIndex = insertedIdx,
+                            pageCount = totalSnapshot,
+                            annotatedPageCount = annotatedCount,
+                            touchedInk = true
+                        )
+                    }
+                }
+
+                showTransientPillNotice(
+                    message = getString(R.string.note_insert_notice_format, insertedIdx + 1, totalPages),
+                    bgRes = R.color.cpdf_mode_draw_bg,
+                    textRes = R.color.cpdf_mode_draw_text,
+                    durationMs = SHAPE_NOTICE_DURATION_MS
+                )
+            }
+            .setNegativeButton(R.string.editor_cancel, null)
+            .show()
+    }
+
+    private fun confirmDeleteVirtualNotePage(displayIndex: Int) {
+        val session = documentSession ?: return
+        val docKey = currentDocumentKey ?: return
+        if (!session.isVirtualNotePage(displayIndex)) return
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.note_delete_dialog_title)
+            .setMessage(R.string.note_delete_dialog_message)
+            .setPositiveButton(R.string.note_delete_confirm) { _, _ ->
+                val removedResult = session.removeVirtualNotePage(displayIndex) ?: return@setPositiveButton
+                val removedStorageId = removedResult.removedRecord.storagePageId
+                inkStore.removePage(removedStorageId)
+                commandStack.clearPage(removedStorageId)
+                savedPagesOnDisk.remove(removedStorageId)
+                loadedOrLoadingPages.remove(removedStorageId)
+                val bookmarksChanged = bookmarkedPages.remove(removedStorageId)
+                val bookmarksSnapshot = LinkedHashSet(bookmarkedPages)
+
+                hasModifiedInkInSession = true
+                totalPages = session.pageCount
+                val targetAfterDelete = displayIndex.coerceIn(0, (totalPages - 1).coerceAtLeast(0))
+                currentPageIndex = targetAfterDelete
+                val totalSnapshot = totalPages
+
+                if (totalPages <= 1) {
+                    binding.fastPageScrubber.visibility = View.GONE
+                    binding.fastPageScrubber.hideImmediately()
+                }
+                binding.pdfCanvasView.refreshDocumentLayout(targetAfterDelete)
+                updateCurrentPageBookmarkUi()
+
+                lifecycleScope.launch(NonCancellable) {
+                    withContext(Dispatchers.IO) {
+                        sidecarRepository.saveNoteManifest(docKey, removedResult.manifest)
+                        sidecarRepository.savePage(docKey, removedStorageId, emptyList())
+                        if (bookmarksChanged) {
+                            sidecarRepository.saveBookmarks(docKey, bookmarksSnapshot)
+                        }
+                        val annotatedCount = sidecarRepository.getAnnotatedPageCount(docKey)
+                        libraryRepository.updateReadingProgress(
+                            documentKey = docKey,
+                            lastPageIndex = targetAfterDelete,
+                            pageCount = totalSnapshot,
+                            annotatedPageCount = annotatedCount,
+                            touchedInk = true
+                        )
+                    }
+                }
+
+                showTransientPillNotice(
+                    message = getString(R.string.note_delete_notice),
+                    bgRes = R.color.cpdf_mode_erase_bg,
+                    textRes = R.color.cpdf_mode_erase_text,
+                    durationMs = SHAPE_NOTICE_DURATION_MS
+                )
+            }
+            .setNegativeButton(R.string.editor_cancel, null)
+            .show()
+    }
+
+    private fun getBookmarkedDisplayIndices(): Set<Int> {
+        val session = documentSession ?: return emptySet()
+        val out = LinkedHashSet<Int>(bookmarkedPages.size)
+        for (storageId in bookmarkedPages) {
+            val displayIdx = session.displayIndexForStorageId(storageId)
+            if (displayIdx in 0 until totalPages) {
+                out.add(displayIdx)
+            }
+        }
+        return out
+    }
+
+    private fun toggleBookmarkForPage(pageIndex: Int, showNotice: Boolean): Set<Int> {
+        val session = documentSession ?: return emptySet()
+        if (pageIndex !in 0 until totalPages) return getBookmarkedDisplayIndices()
+        val docKey = currentDocumentKey ?: return getBookmarkedDisplayIndices()
+        val storageId = session.storagePageIdFor(pageIndex)
+
+        val added = if (!bookmarkedPages.add(storageId)) {
+            bookmarkedPages.remove(storageId)
             false
         } else {
             true
@@ -1361,11 +1596,12 @@ class EditorActivity : AppCompatActivity() {
                 durationMs = SHAPE_NOTICE_DURATION_MS
             )
         }
-        return snapshot
+        return getBookmarkedDisplayIndices()
     }
 
     private fun updateCurrentPageBookmarkUi() {
-        val isBookmarked = currentPageIndex in bookmarkedPages
+        val storageId = documentSession?.storagePageIdFor(currentPageIndex) ?: currentPageIndex
+        val isBookmarked = storageId in bookmarkedPages
         binding.ivBookmarkQuick.setImageResource(
             if (isBookmarked) R.drawable.ic_bookmark_filled else R.drawable.ic_bookmark_outline
         )
@@ -1664,6 +1900,8 @@ class EditorActivity : AppCompatActivity() {
         private const val KEY_READING_FILTER = "reading_filter_mode"
         private const val KEY_WIDTH_LOCK = "fit_to_width_locked"
         private const val MENU_MORE_PAGE_GRID = 0
+        private const val MENU_MORE_INSERT_NOTE = 5
+        private const val MENU_MORE_DELETE_NOTE = 6
         private const val MENU_MORE_GOTO = 1
         private const val MENU_MORE_EXPORT = 2
         private const val MENU_MORE_GESTURE_SETTINGS = 3

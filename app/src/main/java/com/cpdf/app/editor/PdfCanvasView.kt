@@ -43,7 +43,9 @@ import com.cpdf.app.model.GestureAction
 import com.cpdf.app.model.GestureConfig
 import com.cpdf.app.model.PenType
 import com.cpdf.app.pdf.DocumentLayout
+import com.cpdf.app.pdf.NotePageTemplateRenderer
 import com.cpdf.app.pdf.PageLayout
+import com.cpdf.app.pdf.PageSlot
 import com.cpdf.app.pdf.PdfDocumentSession
 import com.cpdf.app.pdf.PdfRenderCoordinator
 import com.cpdf.app.pdf.PdfTileCache
@@ -190,9 +192,11 @@ class PdfCanvasView @JvmOverloads constructor(
 
     private val scroller = OverScroller(context)
     private val penRenderer = PenRenderer()
+    private val noteTemplateRenderer = NotePageTemplateRenderer()
 
     // Pre-allocated live stroke & erase buffers (zero GC on move/draw)
     private val activeStrokeBuffer = InkStrokeBuffer(256)
+    private var activeStrokeDisplayPage = -1
     private val tempPagePt = FloatArray(2)
 
     private var shapeHoldAnchorX = 0f
@@ -355,16 +359,19 @@ class PdfCanvasView @JvmOverloads constructor(
             removeCallbacks(shapeHoldRunnable)
             shapeSnappedForCurrentStroke = false
 
-            val pageIndex = screenToPageForDraw(x, y, lockedPageIndex = -1, outPt = tempPagePt)
-            if (pageIndex < 0) {
+            val displayPageIndex = screenToPageForDraw(x, y, lockedPageIndex = -1, outPt = tempPagePt)
+            if (displayPageIndex < 0) {
+                activeStrokeDisplayPage = -1
                 activeStrokeBuffer.clear()
                 return
             }
+            val storagePageId = storagePageIdFor(displayPageIndex)
             val px = tempPagePt[0]
             val py = tempPagePt[1]
+            activeStrokeDisplayPage = displayPageIndex
             activeStrokeBuffer.begin(
                 id = inkStore.nextStrokeId(),
-                pageIndex = pageIndex,
+                pageIndex = storagePageId,
                 penType = activePenType,
                 colorArgb = activePenColor,
                 strokeWidthPt = activePenWidthPt,
@@ -374,15 +381,15 @@ class PdfCanvasView @JvmOverloads constructor(
             shapeHoldAnchorX = x
             shapeHoldAnchorY = y
             scheduleShapeHoldCheck()
-            lastInkPageIndex = pageIndex
+            lastInkPageIndex = storagePageId
             invalidate()
         }
 
         override fun onDrawMove(x: Float, y: Float, pressure: Float, timeMs: Long) {
-            val lockedPage = activeStrokeBuffer.pageIndex
-            if (lockedPage < 0 || shapeSnappedForCurrentStroke) return
+            val lockedDisplayPage = activeStrokeDisplayPage
+            if (lockedDisplayPage < 0 || activeStrokeBuffer.pageIndex < 0 || shapeSnappedForCurrentStroke) return
 
-            val resolved = screenToPageForDraw(x, y, lockedPageIndex = lockedPage, outPt = tempPagePt)
+            val resolved = screenToPageForDraw(x, y, lockedPageIndex = lockedDisplayPage, outPt = tempPagePt)
             if (resolved < 0) return
 
             val px = tempPagePt[0]
@@ -400,14 +407,15 @@ class PdfCanvasView @JvmOverloads constructor(
 
         override fun onDrawEnd(x: Float, y: Float, timeMs: Long) {
             removeCallbacks(shapeHoldRunnable)
-            val lockedPage = activeStrokeBuffer.pageIndex
-            if (lockedPage < 0 || activeStrokeBuffer.pointCount <= 0) {
+            val lockedDisplayPage = activeStrokeDisplayPage
+            if (lockedDisplayPage < 0 || activeStrokeBuffer.pageIndex < 0 || activeStrokeBuffer.pointCount <= 0) {
                 shapeSnappedForCurrentStroke = false
+                activeStrokeDisplayPage = -1
                 activeStrokeBuffer.clear()
                 return
             }
             if (!shapeSnappedForCurrentStroke) {
-                val resolved = screenToPageForDraw(x, y, lockedPageIndex = lockedPage, outPt = tempPagePt)
+                val resolved = screenToPageForDraw(x, y, lockedPageIndex = lockedDisplayPage, outPt = tempPagePt)
                 if (resolved >= 0) {
                     activeStrokeBuffer.addPoint(tempPagePt[0], tempPagePt[1], 1f, timeMs)
                 }
@@ -417,6 +425,7 @@ class PdfCanvasView @JvmOverloads constructor(
             commandStack.pushExecuted(InkCommand.AddStroke(committed.pageIndex, committed))
             lastInkPageIndex = committed.pageIndex
             shapeSnappedForCurrentStroke = false
+            activeStrokeDisplayPage = -1
             activeStrokeBuffer.clear()
             invalidate()
             interactionListener?.onInkModified(committed.pageIndex)
@@ -425,6 +434,7 @@ class PdfCanvasView @JvmOverloads constructor(
         override fun onDrawCancel() {
             removeCallbacks(shapeHoldRunnable)
             shapeSnappedForCurrentStroke = false
+            activeStrokeDisplayPage = -1
             if (activeStrokeBuffer.pageIndex >= 0 || activeStrokeBuffer.pointCount > 0) {
                 activeStrokeBuffer.clear()
                 invalidate()
@@ -532,6 +542,7 @@ class PdfCanvasView @JvmOverloads constructor(
         this.lastReportedVisibleLast = -1
         this.isErasing = false
         this.shapeSnappedForCurrentStroke = false
+        this.activeStrokeDisplayPage = -1
         removeCallbacks(shapeHoldRunnable)
         eraseBeforeSnapshots.clear()
         activeStrokeBuffer.clear()
@@ -545,6 +556,55 @@ class PdfCanvasView @JvmOverloads constructor(
         notifyLassoStateChanged()
         scheduleRenderTasks()
         invalidate()
+    }
+
+    fun refreshDocumentLayout(targetDisplayIndex: Int = -1) {
+        val currentSession = session ?: return
+        if (!scroller.isFinished) scroller.abortAnimation()
+        removeCallbacks(shapeHoldRunnable)
+        shapeSnappedForCurrentStroke = false
+        activeStrokeDisplayPage = -1
+        activeStrokeBuffer.clear()
+        eraseBeforeSnapshots.clear()
+        isErasing = false
+        resetLassoDragOnly()
+        activeSelection = null
+        touchRouter.reset()
+
+        renderCoordinator?.updateDesiredTasks(emptyList())
+        tileCache?.clear()
+
+        val oldAnchorDisplay = getCurrentPageIndex().coerceAtLeast(0)
+        layout = currentSession.layout
+        lastReportedPage = -1
+        lastReportedPageCount = -1
+        lastReportedVisibleFirst = -1
+        lastReportedVisibleLast = -1
+        recomputeFitScale(preserveCenter = false)
+
+        val resolvedTarget = if (targetDisplayIndex in layout.pages.indices) {
+            targetDisplayIndex
+        } else {
+            oldAnchorDisplay.coerceIn(0, (layout.pageCount - 1).coerceAtLeast(0))
+        }
+        if (resolvedTarget in layout.pages.indices) {
+            scrollToPage(resolvedTarget)
+        } else {
+            clampCurrentScroll()
+            notifyViewportChanged(force = true)
+            scheduleRenderTasks()
+            invalidate()
+        }
+        notifyLassoStateChanged()
+    }
+
+    private fun storagePageIdFor(displayIndex: Int): Int {
+        return session?.storagePageIdFor(displayIndex) ?: displayIndex
+    }
+
+    private fun displayIndexForStorageId(storagePageId: Int): Int {
+        val currentSession = session ?: return storagePageId
+        return currentSession.displayIndexForStorageId(storagePageId)
     }
 
     fun updateGestureConfig(config: GestureConfig) {
@@ -564,6 +624,7 @@ class PdfCanvasView @JvmOverloads constructor(
         lastReportedVisibleFirst = -1
         lastReportedVisibleLast = -1
         shapeSnappedForCurrentStroke = false
+        activeStrokeDisplayPage = -1
         removeCallbacks(shapeHoldRunnable)
         activeStrokeBuffer.clear()
         eraseBeforeSnapshots.clear()
@@ -575,7 +636,9 @@ class PdfCanvasView @JvmOverloads constructor(
     }
 
     fun notifySidecarPageLoaded(pageIndex: Int) {
-        if (pageIndex in lastReportedVisibleFirst..lastReportedVisibleLast ||
+        val displayIdx = displayIndexForStorageId(pageIndex)
+        if (displayIdx < 0) return
+        if (displayIdx in lastReportedVisibleFirst..lastReportedVisibleLast ||
             lastReportedVisibleFirst < 0
         ) {
             invalidate()
@@ -892,43 +955,59 @@ class PdfCanvasView @JvmOverloads constructor(
             pageRectF.set(leftPx, topPx, rightPx, bottomPx)
             canvas.drawRect(pageRectF, pagePaperPaint)
 
-            // Tier 0: Base page preview bitmap (always rendered as instant fallback)
-            val baseBitmap: Bitmap? = cache?.get(PdfTileKey.basePreview(page.index))
-            if (baseBitmap != null) {
-                srcRect.set(0, 0, baseBitmap.width, baseBitmap.height)
-                canvas.drawBitmap(baseBitmap, srcRect, pageRectF, bitmapPaint)
-            }
-
-            // Tier 1: High-res viewport tiles when zoomed in
-            if (shouldDrawTiles && cache != null && bucketScale > 0f) {
-                val bucketPageW = max(1, (page.widthPt * bucketScale).roundToInt())
-                val bucketPageH = max(1, (page.heightPt * bucketScale).roundToInt())
-                val visLeftBucketPx = ((0f - leftPx) / scale) * bucketScale
-                val visTopBucketPx = ((0f - topPx) / scale) * bucketScale
-                val visRightBucketPx = ((width.toFloat() - leftPx) / scale) * bucketScale
-                val visBottomBucketPx = ((height.toFloat() - topPx) / scale) * bucketScale
-
-                val tiles = PdfViewportMath.computeTileGrid(
-                    pageWidthPx = bucketPageW,
-                    pageHeightPx = bucketPageH,
-                    visibleLeftPx = visLeftBucketPx,
-                    visibleTopPx = visTopBucketPx,
-                    visibleRightPx = visRightBucketPx,
-                    visibleBottomPx = visBottomBucketPx
+            val slot = session?.getPageSlot(page.index)
+            if (slot is PageSlot.NotePage) {
+                canvas.save()
+                canvas.clipRect(pageRectF)
+                canvas.translate(leftPx, topPx)
+                canvas.scale(scale, scale)
+                noteTemplateRenderer.drawTemplate(
+                    canvas = canvas,
+                    template = slot.record.template,
+                    widthPt = page.widthPt,
+                    heightPt = page.heightPt,
+                    filterMode = readingFilterMode
                 )
-                val bucketToScreen = scale / bucketScale
-                for (i in tiles.indices) {
-                    val spec = tiles[i]
-                    val tileBitmap = cache.get(
-                        PdfTileKey.tile(page.index, scaleBucket, spec.col, spec.row)
-                    ) ?: continue
-                    val dstL = leftPx + spec.leftPx * bucketToScreen
-                    val dstT = topPx + spec.topPx * bucketToScreen
-                    val dstR = leftPx + (spec.leftPx + spec.widthPx) * bucketToScreen
-                    val dstB = topPx + (spec.topPx + spec.heightPx) * bucketToScreen
-                    srcRect.set(0, 0, tileBitmap.width, tileBitmap.height)
-                    tileDstRectF.set(dstL, dstT, dstR, dstB)
-                    canvas.drawBitmap(tileBitmap, srcRect, tileDstRectF, bitmapPaint)
+                canvas.restore()
+            } else {
+                // Tier 0: Base page preview bitmap (always rendered as instant fallback)
+                val baseBitmap: Bitmap? = cache?.get(PdfTileKey.basePreview(page.index))
+                if (baseBitmap != null) {
+                    srcRect.set(0, 0, baseBitmap.width, baseBitmap.height)
+                    canvas.drawBitmap(baseBitmap, srcRect, pageRectF, bitmapPaint)
+                }
+
+                // Tier 1: High-res viewport tiles when zoomed in
+                if (shouldDrawTiles && cache != null && bucketScale > 0f) {
+                    val bucketPageW = max(1, (page.widthPt * bucketScale).roundToInt())
+                    val bucketPageH = max(1, (page.heightPt * bucketScale).roundToInt())
+                    val visLeftBucketPx = ((0f - leftPx) / scale) * bucketScale
+                    val visTopBucketPx = ((0f - topPx) / scale) * bucketScale
+                    val visRightBucketPx = ((width.toFloat() - leftPx) / scale) * bucketScale
+                    val visBottomBucketPx = ((height.toFloat() - topPx) / scale) * bucketScale
+
+                    val tiles = PdfViewportMath.computeTileGrid(
+                        pageWidthPx = bucketPageW,
+                        pageHeightPx = bucketPageH,
+                        visibleLeftPx = visLeftBucketPx,
+                        visibleTopPx = visTopBucketPx,
+                        visibleRightPx = visRightBucketPx,
+                        visibleBottomPx = visBottomBucketPx
+                    )
+                    val bucketToScreen = scale / bucketScale
+                    for (i in tiles.indices) {
+                        val spec = tiles[i]
+                        val tileBitmap = cache.get(
+                            PdfTileKey.tile(page.index, scaleBucket, spec.col, spec.row)
+                        ) ?: continue
+                        val dstL = leftPx + spec.leftPx * bucketToScreen
+                        val dstT = topPx + spec.topPx * bucketToScreen
+                        val dstR = leftPx + (spec.leftPx + spec.widthPx) * bucketToScreen
+                        val dstB = topPx + (spec.topPx + spec.heightPx) * bucketToScreen
+                        srcRect.set(0, 0, tileBitmap.width, tileBitmap.height)
+                        tileDstRectF.set(dstL, dstT, dstR, dstB)
+                        canvas.drawBitmap(tileBitmap, srcRect, tileDstRectF, bitmapPaint)
+                    }
                 }
             }
 
@@ -956,8 +1035,10 @@ class PdfCanvasView @JvmOverloads constructor(
         leftPx: Float,
         topPx: Float
     ) {
-        val pageInkLayer = inkStore.getPageOrNull(page.index)
-        val hasLiveOnPage = activeStrokeBuffer.pageIndex == page.index &&
+        val storageId = storagePageIdFor(page.index)
+        val pageInkLayer = inkStore.getPageOrNull(storageId)
+        val hasLiveOnPage = activeStrokeDisplayPage == page.index &&
+            activeStrokeBuffer.pageIndex == storageId &&
             activeStrokeBuffer.pointCount > 0
         if ((pageInkLayer == null || pageInkLayer.strokeCount == 0) && !hasLiveOnPage) return
 
@@ -979,16 +1060,7 @@ class PdfCanvasView @JvmOverloads constructor(
 
         if (pageInkLayer != null && pageInkLayer.strokeCount > 0) {
             val strokes = pageInkLayer.getStrokes()
-            if (!hasLiveLassoTransform) {
-                penRenderer.drawPageStrokes(
-                    canvas = canvas,
-                    strokes = strokes,
-                    visLeftPt = visLeftPagePt,
-                    visTopPt = visTopPagePt,
-                    visRightPt = visRightPagePt,
-                    visBottomPt = visBottomPagePt
-                )
-            } else if (sel != null) {
+            if (hasLiveLassoTransform) {
                 for (i in strokes.indices) {
                     val stroke = strokes[i]
                     if (stroke.id !in sel.strokeIds &&
@@ -1012,6 +1084,15 @@ class PdfCanvasView @JvmOverloads constructor(
                     }
                 }
                 canvas.restore()
+            } else {
+                penRenderer.drawPageStrokes(
+                    canvas = canvas,
+                    strokes = strokes,
+                    visLeftPt = visLeftPagePt,
+                    visTopPt = visTopPagePt,
+                    visRightPt = visRightPagePt,
+                    visBottomPt = visBottomPagePt
+                )
             }
         }
 
@@ -1156,8 +1237,9 @@ class PdfCanvasView @JvmOverloads constructor(
 
     fun recolorLassoSelection(colorArgb: Int): Boolean {
         val sel = activeSelection ?: return false
+        val storageId = storagePageIdFor(sel.pageIndex)
         val newIds = LassoCommandHelper.replaceSelectedStrokes(
-            pageIndex = sel.pageIndex,
+            pageIndex = storageId,
             store = inkStore,
             commandStack = commandStack,
             selectedIds = sel.strokeIds
@@ -1170,20 +1252,22 @@ class PdfCanvasView @JvmOverloads constructor(
             )
         }
         if (newIds.isEmpty()) return false
+        lastInkPageIndex = storageId
         penRenderer.clearCache()
-        val strokes = inkStore.getPageOrNull(sel.pageIndex)?.getStrokes().orEmpty()
+        val strokes = inkStore.getPageOrNull(storageId)?.getStrokes().orEmpty()
         val updatedBounds = LassoGeometry.computeSelectionBounds(strokes, newIds)
         activeSelection = updatedBounds?.let { LassoSelection(sel.pageIndex, newIds, it) }
         notifyLassoStateChanged()
         invalidate()
-        interactionListener?.onInkModified(sel.pageIndex)
+        interactionListener?.onInkModified(storageId)
         return true
     }
 
     fun restyleLassoSelectionWidth(widthPt: Float): Boolean {
         val sel = activeSelection ?: return false
+        val storageId = storagePageIdFor(sel.pageIndex)
         val newIds = LassoCommandHelper.replaceSelectedStrokes(
-            pageIndex = sel.pageIndex,
+            pageIndex = storageId,
             store = inkStore,
             commandStack = commandStack,
             selectedIds = sel.strokeIds
@@ -1196,38 +1280,42 @@ class PdfCanvasView @JvmOverloads constructor(
             )
         }
         if (newIds.isEmpty()) return false
+        lastInkPageIndex = storageId
         penRenderer.clearCache()
-        val strokes = inkStore.getPageOrNull(sel.pageIndex)?.getStrokes().orEmpty()
+        val strokes = inkStore.getPageOrNull(storageId)?.getStrokes().orEmpty()
         val updatedBounds = LassoGeometry.computeSelectionBounds(strokes, newIds)
         activeSelection = updatedBounds?.let { LassoSelection(sel.pageIndex, newIds, it) }
         notifyLassoStateChanged()
         invalidate()
-        interactionListener?.onInkModified(sel.pageIndex)
+        interactionListener?.onInkModified(storageId)
         return true
     }
 
     fun deleteLassoSelection(): Int {
         val sel = activeSelection ?: return 0
+        val storageId = storagePageIdFor(sel.pageIndex)
         val removed = LassoCommandHelper.deleteSelectedStrokes(
-            pageIndex = sel.pageIndex,
+            pageIndex = storageId,
             store = inkStore,
             commandStack = commandStack,
             selectedIds = sel.strokeIds
         )
         if (removed > 0) {
+            lastInkPageIndex = storageId
             penRenderer.clearCache()
             activeSelection = null
             resetLassoDragOnly()
             notifyLassoStateChanged()
             invalidate()
-            interactionListener?.onInkModified(sel.pageIndex)
+            interactionListener?.onInkModified(storageId)
         }
         return removed
     }
 
     fun copyLassoSelection(): Int {
         val sel = activeSelection ?: return 0
-        val layer = inkStore.getPageOrNull(sel.pageIndex) ?: return 0
+        val storageId = storagePageIdFor(sel.pageIndex)
+        val layer = inkStore.getPageOrNull(storageId) ?: return 0
         val selectedList = layer.getStrokes().filter { it.id in sel.strokeIds }
         if (selectedList.isEmpty()) return 0
         clipboard = InkClipboard(
@@ -1241,14 +1329,15 @@ class PdfCanvasView @JvmOverloads constructor(
     fun pasteLassoClipboard(): Int {
         val clip = clipboard ?: return 0
         if (layout.pageCount == 0 || clip.strokes.isEmpty()) return 0
-        val targetPageIdx = getCurrentPageIndex().coerceIn(0, layout.pageCount - 1)
-        val page = layout.pages[targetPageIdx]
+        val targetDisplayIdx = getCurrentPageIndex().coerceIn(0, layout.pageCount - 1)
+        val targetStorageId = storagePageIdFor(targetDisplayIdx)
+        val page = layout.pages[targetDisplayIdx]
         val centerX = (screenToDocumentX(width * 0.5f) - page.leftPt).coerceIn(0f, page.widthPt)
         val centerY = (screenToDocumentY(height * 0.5f) - page.topPt).coerceIn(0f, page.heightPt)
 
         val pasted = LassoTransformer.cloneForPaste(
             clipboard = clip,
-            targetPageIndex = targetPageIdx,
+            targetPageIndex = targetStorageId,
             targetCenterX = centerX,
             targetCenterY = centerY,
             pageWidthPt = page.widthPt,
@@ -1256,20 +1345,21 @@ class PdfCanvasView @JvmOverloads constructor(
             nextId = inkStore::nextStrokeId
         )
         val pastedIds = LassoCommandHelper.pasteStrokes(
-            pageIndex = targetPageIdx,
+            pageIndex = targetStorageId,
             store = inkStore,
             commandStack = commandStack,
             pastedStrokes = pasted
         )
         if (pastedIds.isEmpty()) return 0
 
+        lastInkPageIndex = targetStorageId
         lassoModeEnabled = true
         val bounds = LassoGeometry.computeSelectionBounds(pasted, pastedIds)
-        activeSelection = bounds?.let { LassoSelection(targetPageIdx, pastedIds, it) }
+        activeSelection = bounds?.let { LassoSelection(targetDisplayIdx, pastedIds, it) }
         resetLassoDragOnly()
         notifyLassoStateChanged()
         invalidate()
-        interactionListener?.onInkModified(targetPageIdx)
+        interactionListener?.onInkModified(targetStorageId)
         return pastedIds.size
     }
 
@@ -1369,7 +1459,8 @@ class PdfCanvasView @JvmOverloads constructor(
                 val pageIdx = lassoPageIndex
                 when (mode) {
                     LassoDragMode.DRAWING_LOOP -> {
-                        val strokes = inkStore.getPageOrNull(pageIdx)?.getStrokes().orEmpty()
+                        val storageId = storagePageIdFor(pageIdx)
+                        val strokes = inkStore.getPageOrNull(storageId)?.getStrokes().orEmpty()
                         if (!lassoMovedDuringDown && activeSelection != null && lassoPolyCount < 3) {
                             activeSelection = null
                         } else {
@@ -1499,8 +1590,9 @@ class PdfCanvasView @JvmOverloads constructor(
         val rot = liveRotRad
         resetLassoDragOnly()
 
+        val storageId = storagePageIdFor(sel.pageIndex)
         val newIds = LassoCommandHelper.replaceSelectedStrokes(
-            pageIndex = sel.pageIndex,
+            pageIndex = storageId,
             store = inkStore,
             commandStack = commandStack,
             selectedIds = sel.strokeIds
@@ -1528,12 +1620,13 @@ class PdfCanvasView @JvmOverloads constructor(
             }
         }
         if (newIds.isNotEmpty()) {
+            lastInkPageIndex = storageId
             penRenderer.clearCache()
-            val updatedStrokes = inkStore.getPageOrNull(sel.pageIndex)?.getStrokes().orEmpty()
+            val updatedStrokes = inkStore.getPageOrNull(storageId)?.getStrokes().orEmpty()
             val updatedBounds = LassoGeometry.computeSelectionBounds(updatedStrokes, newIds)
             activeSelection = updatedBounds?.let { LassoSelection(sel.pageIndex, newIds, it) }
             notifyLassoStateChanged()
-            interactionListener?.onInkModified(sel.pageIndex)
+            interactionListener?.onInkModified(storageId)
         }
         invalidate()
     }
@@ -1636,11 +1729,12 @@ class PdfCanvasView @JvmOverloads constructor(
             ) {
                 continue
             }
-            val layer = inkStore.getPageOrNull(pageIndex) ?: continue
+            val storageId = storagePageIdFor(pageIndex)
+            val layer = inkStore.getPageOrNull(storageId) ?: continue
             if (layer.strokeCount == 0) continue
 
-            if (!eraseBeforeSnapshots.containsKey(pageIndex)) {
-                eraseBeforeSnapshots[pageIndex] = ArrayList(layer.getStrokes())
+            if (!eraseBeforeSnapshots.containsKey(storageId)) {
+                eraseBeforeSnapshots[storageId] = ArrayList(layer.getStrokes())
             }
             val pageX = (docX - page.leftPt).coerceIn(0f, page.widthPt)
             val pageY = (docY - page.topPt).coerceIn(0f, page.heightPt)
@@ -1676,28 +1770,33 @@ class PdfCanvasView @JvmOverloads constructor(
         val visTopPt = screenToDocumentY(0f)
         val visBottomPt = screenToDocumentY(height.toFloat())
         val visibleRange = PdfViewportMath.findVisiblePageRange(layout, visTopPt, visBottomPt)
-        if (lastInkPageIndex in visibleRange) {
-            val hasHistory = if (isUndo) {
-                commandStack.canUndo(lastInkPageIndex)
-            } else {
-                commandStack.canRedo(lastInkPageIndex)
+        if (lastInkPageIndex >= 0) {
+            val lastDisplayIdx = displayIndexForStorageId(lastInkPageIndex)
+            if (lastDisplayIdx in visibleRange) {
+                val hasHistory = if (isUndo) {
+                    commandStack.canUndo(lastInkPageIndex)
+                } else {
+                    commandStack.canRedo(lastInkPageIndex)
+                }
+                if (hasHistory) return lastInkPageIndex
             }
-            if (hasHistory) return lastInkPageIndex
         }
         val current = getCurrentPageIndex()
         if (current in 0 until layout.pageCount) {
+            val currentStorageId = storagePageIdFor(current)
             val hasHistory = if (isUndo) {
-                commandStack.canUndo(current)
+                commandStack.canUndo(currentStorageId)
             } else {
-                commandStack.canRedo(current)
+                commandStack.canRedo(currentStorageId)
             }
-            if (hasHistory) return current
+            if (hasHistory) return currentStorageId
         }
         for (p in visibleRange) {
-            val has = if (isUndo) commandStack.canUndo(p) else commandStack.canRedo(p)
-            if (has) return p
+            val storageId = storagePageIdFor(p)
+            val has = if (isUndo) commandStack.canUndo(storageId) else commandStack.canRedo(storageId)
+            if (has) return storageId
         }
-        return current.coerceIn(0, layout.pageCount - 1)
+        return if (current in 0 until layout.pageCount) storagePageIdFor(current) else -1
     }
 
     private fun recomputeFitScale(preserveCenter: Boolean) {
@@ -1803,6 +1902,7 @@ class PdfCanvasView @JvmOverloads constructor(
 
         // Priority 0: visible base previews
         for (pageIndex in visiblePages) {
+            if (session?.isVirtualNotePage(pageIndex) == true) continue
             val baseKey = PdfTileKey.basePreview(pageIndex)
             if (!cache.contains(baseKey)) {
                 tasks.add(
@@ -1821,6 +1921,7 @@ class PdfCanvasView @JvmOverloads constructor(
             val bucketScale = scaleBucket / 1000f
             if (bucketScale > 0f) {
                 for (pageIndex in visiblePages) {
+                    if (session?.isVirtualNotePage(pageIndex) == true) continue
                     val page = layout.pages[pageIndex]
                     val leftPx = page.leftPt * scale - scrollXPos
                     val topPx = page.topPt * scale - scrollYPos
@@ -1854,7 +1955,10 @@ class PdfCanvasView @JvmOverloads constructor(
 
         // Priority 2: +-1 adjacent page lookahead base previews for seamless scrolling
         val prevPage = visiblePages.first - 1
-        if (prevPage >= 0 && !cache.contains(PdfTileKey.basePreview(prevPage))) {
+        if (prevPage >= 0 &&
+            session?.isVirtualNotePage(prevPage) != true &&
+            !cache.contains(PdfTileKey.basePreview(prevPage))
+        ) {
             tasks.add(
                 PdfRenderCoordinator.RenderTask.BasePreview(
                     pageIndex = prevPage,
@@ -1864,7 +1968,10 @@ class PdfCanvasView @JvmOverloads constructor(
             )
         }
         val nextPage = visiblePages.last + 1
-        if (nextPage < layout.pageCount && !cache.contains(PdfTileKey.basePreview(nextPage))) {
+        if (nextPage < layout.pageCount &&
+            session?.isVirtualNotePage(nextPage) != true &&
+            !cache.contains(PdfTileKey.basePreview(nextPage))
+        ) {
             tasks.add(
                 PdfRenderCoordinator.RenderTask.BasePreview(
                     pageIndex = nextPage,

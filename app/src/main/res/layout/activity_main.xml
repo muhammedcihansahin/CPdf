@@ -32,41 +32,51 @@
 
         <ImageButton
             android:id="@+id/btnCreateFolder"
-            android:layout_width="42dp"
-            android:layout_height="42dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="@string/library_create_folder_cd"
-            android:padding="9dp"
+            android:padding="8dp"
             android:src="@drawable/ic_create_folder"
             app:tint="?android:attr/textColorPrimary" />
 
         <ImageButton
             android:id="@+id/btnViewMode"
-            android:layout_width="42dp"
-            android:layout_height="42dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="@string/library_view_mode_list_cd"
-            android:padding="9dp"
+            android:padding="8dp"
             android:src="@drawable/ic_view_list"
             app:tint="?android:attr/textColorPrimary" />
 
         <ImageButton
             android:id="@+id/btnSort"
-            android:layout_width="42dp"
-            android:layout_height="42dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="@string/library_sort_cd"
-            android:padding="9dp"
+            android:padding="8dp"
             android:src="@drawable/ic_sort"
             app:tint="?android:attr/textColorPrimary" />
 
         <ImageButton
+            android:id="@+id/btnBackup"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/library_backup_cd"
+            android:padding="8dp"
+            android:src="@drawable/ic_backup"
+            app:tint="?android:attr/textColorPrimary" />
+
+        <ImageButton
             android:id="@+id/btnGestureGuide"
-            android:layout_width="42dp"
-            android:layout_height="42dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="@string/library_guide_cd"
-            android:padding="9dp"
+            android:padding="8dp"
             android:src="@drawable/ic_help_guide"
             app:tint="?android:attr/textColorPrimary" />
     </LinearLayout>
@@ -247,7 +257,7 @@
         android:textAppearance="@style/TextAppearance.Material3.LabelMedium"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        tools:text="CPdf v1.0" />
+        tools:text="CPdf v1.1" />
 
     <com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
         android:id="@+id/fabImportPdf"

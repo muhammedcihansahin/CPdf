@@ -2,6 +2,7 @@ package com.cpdf.app.storage
 
 import com.cpdf.app.ink.DocumentInkStore
 import com.cpdf.app.ink.InkStroke
+import com.cpdf.app.pdf.VirtualNoteManifest
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -33,6 +34,25 @@ class InkSidecarRepository(private val rootDir: File) {
 
     fun getPageFile(documentKey: String, pageIndex: Int): File {
         return File(getDocumentDir(documentKey), "$PAGE_FILE_PREFIX$pageIndex$PAGE_FILE_SUFFIX")
+    }
+
+    fun getNoteManifestFile(documentKey: String): File {
+        return File(getDocumentDir(documentKey), NOTE_PAGES_FILE_NAME)
+    }
+
+    fun listDocumentKeys(): List<String> {
+        synchronized(ioLock) {
+            if (!rootDir.isDirectory) return emptyList()
+            val dirs = rootDir.listFiles() ?: return emptyList()
+            val keys = ArrayList<String>(dirs.size)
+            for (dir in dirs) {
+                if (dir.isDirectory && dir.name.isNotBlank()) {
+                    keys.add(dir.name)
+                }
+            }
+            keys.sort()
+            return keys
+        }
     }
 
     fun listSavedPageIndices(documentKey: String): Set<Int> {
@@ -92,6 +112,59 @@ class InkSidecarRepository(private val rootDir: File) {
                 }
                 if (targetFile.exists() && !targetFile.delete()) {
                     // Fallback: rename may still overwrite on POSIX, try it before failing
+                    if (!tmpFile.renameTo(targetFile)) {
+                        tmpFile.delete()
+                        return false
+                    }
+                    return true
+                }
+                if (!tmpFile.renameTo(targetFile)) {
+                    tmpFile.delete()
+                    return false
+                }
+                true
+            } catch (_: IOException) {
+                tmpFile.delete()
+                false
+            }
+        }
+    }
+
+    fun loadNoteManifest(documentKey: String): VirtualNoteManifest {
+        synchronized(ioLock) {
+            val file = getNoteManifestFile(documentKey)
+            if (!file.isFile) return VirtualNoteManifest.EMPTY
+            return try {
+                VirtualNoteManifest.decode(file.readText(StandardCharsets.UTF_8))
+            } catch (_: IOException) {
+                VirtualNoteManifest.EMPTY
+            }
+        }
+    }
+
+    fun saveNoteManifest(documentKey: String, manifest: VirtualNoteManifest): Boolean {
+        synchronized(ioLock) {
+            val docDir = getDocumentDir(documentKey)
+            val targetFile = getNoteManifestFile(documentKey)
+
+            if (manifest.isEmpty) {
+                val deleted = if (targetFile.exists()) targetFile.delete() else true
+                cleanupEmptyDocDir(docDir)
+                return deleted
+            }
+
+            if (!docDir.exists() && !docDir.mkdirs()) {
+                return false
+            }
+
+            val encoded = VirtualNoteManifest.encode(manifest)
+            val tmpFile = File(docDir, "${targetFile.name}.tmp")
+            return try {
+                FileOutputStream(tmpFile).use { fos ->
+                    fos.write(encoded.toByteArray(StandardCharsets.UTF_8))
+                    fos.flush()
+                }
+                if (targetFile.exists() && !targetFile.delete()) {
                     if (!tmpFile.renameTo(targetFile)) {
                         tmpFile.delete()
                         return false
@@ -186,7 +259,8 @@ class InkSidecarRepository(private val rootDir: File) {
             var allOk = true
             for (file in files) {
                 val isSidecarFile = file.name.endsWith(PAGE_FILE_SUFFIX) ||
-                    file.name == BOOKMARKS_FILE_NAME
+                    file.name == BOOKMARKS_FILE_NAME ||
+                    file.name == NOTE_PAGES_FILE_NAME
                 if (!file.isFile || !isSidecarFile) continue
                 val dst = File(newDir, file.name)
                 if (!dst.exists()) {
@@ -219,18 +293,7 @@ class InkSidecarRepository(private val rootDir: File) {
             val file = getBookmarksFile(documentKey)
             if (!file.isFile) return emptySet()
             return try {
-                val lines = file.readLines(StandardCharsets.UTF_8)
-                if (lines.isEmpty() || lines[0].trim() != BOOKMARKS_HEADER) {
-                    return emptySet()
-                }
-                val parsed = sortedSetOf<Int>()
-                for (i in 1 until lines.size) {
-                    val idx = lines[i].trim().toIntOrNull()
-                    if (idx != null && idx >= 0) {
-                        parsed.add(idx)
-                    }
-                }
-                LinkedHashSet(parsed)
+                parseBookmarksContent(file.readText(StandardCharsets.UTF_8))
             } catch (_: IOException) {
                 emptySet()
             }
@@ -304,17 +367,6 @@ class InkSidecarRepository(private val rootDir: File) {
         }
     }
 
-    private fun parsePageIndex(fileName: String): Int? {
-        if (!fileName.startsWith(PAGE_FILE_PREFIX) || !fileName.endsWith(PAGE_FILE_SUFFIX)) {
-            return null
-        }
-        val numPart = fileName.substring(
-            PAGE_FILE_PREFIX.length,
-            fileName.length - PAGE_FILE_SUFFIX.length
-        )
-        return numPart.toIntOrNull()?.takeIf { it >= 0 }
-    }
-
     private fun sanitizeKey(key: String): String {
         val cleaned = key.replace(Regex("[^a-zA-Z0-9_-]"), "_")
         return cleaned.ifBlank { "default" }
@@ -322,10 +374,37 @@ class InkSidecarRepository(private val rootDir: File) {
 
     companion object {
         const val SIDECAR_DIR_NAME = "sidecars"
-        private const val PAGE_FILE_PREFIX = "page_"
-        private const val PAGE_FILE_SUFFIX = ".cpink"
-        private const val BOOKMARKS_FILE_NAME = "bookmarks.v1"
+        const val PAGE_FILE_PREFIX = "page_"
+        const val PAGE_FILE_SUFFIX = ".cpink"
+        const val BOOKMARKS_FILE_NAME = "bookmarks.v1"
+        const val NOTE_PAGES_FILE_NAME = VirtualNoteManifest.MANIFEST_FILE_NAME
         private const val BOOKMARKS_HEADER = "CPDF_BM_V1"
+
+        fun parsePageIndex(fileName: String): Int? {
+            if (!fileName.startsWith(PAGE_FILE_PREFIX) || !fileName.endsWith(PAGE_FILE_SUFFIX)) {
+                return null
+            }
+            val numPart = fileName.substring(
+                PAGE_FILE_PREFIX.length,
+                fileName.length - PAGE_FILE_SUFFIX.length
+            )
+            return numPart.toIntOrNull()?.takeIf { it >= 0 }
+        }
+
+        fun parseBookmarksContent(rawContent: String): Set<Int> {
+            val lines = rawContent.lineSequence().toList()
+            if (lines.isEmpty() || lines[0].trim() != BOOKMARKS_HEADER) {
+                return emptySet()
+            }
+            val parsed = sortedSetOf<Int>()
+            for (i in 1 until lines.size) {
+                val idx = lines[i].trim().toIntOrNull()
+                if (idx != null && idx >= 0) {
+                    parsed.add(idx)
+                }
+            }
+            return LinkedHashSet(parsed)
+        }
 
         fun computeDocumentKey(uriString: String): String {
             val digest = MessageDigest.getInstance("SHA-256")

@@ -6,6 +6,7 @@ import android.view.View
 import androidx.recyclerview.widget.GridLayoutManager
 import com.cpdf.app.R
 import com.cpdf.app.databinding.SheetPageNavigatorBinding
+import com.cpdf.app.pdf.PageSlot
 import com.cpdf.app.pdf.PdfDocumentSession
 import com.cpdf.app.pdf.PdfTileCache
 import com.cpdf.app.pdf.ReadingFilterMode
@@ -31,6 +32,8 @@ class PageNavigatorSheet(
         fun onPageSelected(pageIndex: Int)
         fun onBookmarkToggled(pageIndex: Int): Set<Int>
         fun onGoToPageRequested()
+        fun onInsertNoteRequested() {}
+        fun onDeleteNoteRequested(pageIndex: Int) {}
     }
 
     private var bookmarkedPages: Set<Int> = LinkedHashSet(initialBookmarks)
@@ -53,6 +56,9 @@ class PageNavigatorSheet(
 
         val sheetScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val loader = PageThumbnailLoader(session, tileCache)
+        val virtualNotePages = session.pageSlots
+            .filterIsInstance<PageSlot.NotePage>()
+            .mapTo(HashSet()) { it.displayIndex }
 
         lateinit var adapter: PageThumbnailAdapter
 
@@ -75,7 +81,8 @@ class PageNavigatorSheet(
                 currentPageIndex = currentPageIndex,
                 bookmarkedPages = bookmarkedPages,
                 annotatedPages = annotatedPages,
-                filter = activeFilter
+                filter = activeFilter,
+                virtualNotePages = virtualNotePages
             )
             refreshChipLabels()
             adapter.submitEntries(entries)
@@ -115,6 +122,10 @@ class PageNavigatorSheet(
             onBookmarkToggleClicked = { pageIdx ->
                 bookmarkedPages = LinkedHashSet(callbacks.onBookmarkToggled(pageIdx))
                 refreshEntries(scrollToCurrent = false)
+            },
+            onDeleteNoteClicked = { pageIdx ->
+                dialog.dismiss()
+                callbacks.onDeleteNoteRequested(pageIdx)
             }
         )
         binding.rvPageThumbnails.adapter = adapter
@@ -131,6 +142,10 @@ class PageNavigatorSheet(
             }
         }
 
+        binding.btnNavigatorAddNote.setOnClickListener {
+            dialog.dismiss()
+            callbacks.onInsertNoteRequested()
+        }
         binding.btnNavigatorGoToPage.visibility = if (session.pageCount > 1) View.VISIBLE else View.GONE
         binding.btnNavigatorGoToPage.setOnClickListener {
             dialog.dismiss()

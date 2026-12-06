@@ -3,6 +3,7 @@ package com.cpdf.app.pdf
 import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Rect
@@ -22,7 +23,9 @@ class PdfDocumentSession private constructor(
     val displayName: String,
     private val fileDescriptor: ParcelFileDescriptor,
     private val renderer: PdfRenderer,
-    initialLayout: DocumentLayout
+    initialPdfPageSizes: MutableList<PageSize>,
+    initialPdfPageConfirmed: BooleanArray,
+    initialNoteManifest: VirtualNoteManifest
 ) : Closeable {
 
     data class RenderedTile(
@@ -39,22 +42,109 @@ class PdfDocumentSession private constructor(
     )
 
     private val renderLock = Any()
+    private val pdfPageSizes: MutableList<PageSize> = initialPdfPageSizes
+    private val pdfPageConfirmed: BooleanArray = initialPdfPageConfirmed
+    val pdfPageCount: Int = pdfPageSizes.size
 
     @Volatile
     private var closed = false
 
     @Volatile
-    var layout: DocumentLayout = initialLayout
+    var noteManifest: VirtualNoteManifest = initialNoteManifest
+        private set
+
+    @Volatile
+    var pageSlots: List<PageSlot> = emptyList()
+        private set
+
+    @Volatile
+    var layout: DocumentLayout = DocumentLayout.EMPTY
+        private set
+
+    @Volatile
+    var layoutGeneration: Long = 0L
         private set
 
     val pageCount: Int
         get() = layout.pageCount
 
+    init {
+        rebuildLayoutLocked()
+    }
+
+    private fun rebuildLayoutLocked() {
+        val slots = noteManifest.buildSlots(pdfPageCount)
+        val slotSizes = ArrayList<PageSize>(slots.size)
+        val confirmedFlags = BooleanArray(slots.size)
+        for (i in slots.indices) {
+            when (val slot = slots[i]) {
+                is PageSlot.PdfPage -> {
+                    slotSizes.add(pdfPageSizes[slot.pdfPageIndex])
+                    confirmedFlags[i] = pdfPageConfirmed[slot.pdfPageIndex]
+                }
+                is PageSlot.NotePage -> {
+                    slotSizes.add(PageSize(slot.record.widthPt, slot.record.heightPt))
+                    confirmedFlags[i] = true
+                }
+            }
+        }
+        pageSlots = slots
+        layout = PdfViewportMath.buildLayout(slotSizes, confirmedFlags)
+    }
+
+    fun getPageSlot(displayIndex: Int): PageSlot? = pageSlots.getOrNull(displayIndex)
+
+    fun isVirtualNotePage(displayIndex: Int): Boolean = getPageSlot(displayIndex) is PageSlot.NotePage
+
+    fun storagePageIdFor(displayIndex: Int): Int {
+        return getPageSlot(displayIndex)?.storagePageId ?: displayIndex
+    }
+
+    fun displayIndexForStorageId(storagePageId: Int): Int {
+        return pageSlots.indexOfFirst { it.storagePageId == storagePageId }
+    }
+
+    fun insertVirtualNotePage(
+        referenceDisplayIndex: Int,
+        position: NoteInsertPosition,
+        template: NotePageTemplate
+    ): InsertNoteResult {
+        synchronized(renderLock) {
+            val refLayoutPage = layout.pages.getOrNull(referenceDisplayIndex)
+            val widthPt = refLayoutPage?.widthPt ?: 595f
+            val heightPt = refLayoutPage?.heightPt ?: 842f
+            val result = noteManifest.insertNote(
+                pdfPageCount = pdfPageCount,
+                referenceDisplayIndex = referenceDisplayIndex,
+                position = position,
+                template = template,
+                widthPt = widthPt,
+                heightPt = heightPt
+            )
+            noteManifest = result.manifest
+            layoutGeneration++
+            rebuildLayoutLocked()
+            return result
+        }
+    }
+
+    fun removeVirtualNotePage(displayIndex: Int): RemoveNoteResult? {
+        synchronized(renderLock) {
+            val noteSlot = pageSlots.getOrNull(displayIndex) as? PageSlot.NotePage ?: return null
+            val result = noteManifest.removeNote(pdfPageCount, noteSlot.record.noteId) ?: return null
+            noteManifest = result.manifest
+            layoutGeneration++
+            rebuildLayoutLocked()
+            return result
+        }
+    }
+
     fun renderBasePreview(pageIndex: Int, targetWidthPx: Int): RenderedTile? {
         synchronized(renderLock) {
-            if (closed || pageIndex !in 0 until pageCount) return null
+            val slot = pageSlots.getOrNull(pageIndex) as? PageSlot.PdfPage ?: return null
+            if (closed || slot.pdfPageIndex !in 0 until pdfPageCount) return null
             return try {
-                renderer.openPage(pageIndex).use { page ->
+                renderer.openPage(slot.pdfPageIndex).use { page ->
                     val pageW = page.width.toFloat().coerceAtLeast(1f)
                     val pageH = page.height.toFloat().coerceAtLeast(1f)
 
@@ -92,10 +182,11 @@ class PdfDocumentSession private constructor(
         renderScale: Float
     ): RenderedTile? {
         synchronized(renderLock) {
-            if (closed || key.pageIndex !in 0 until pageCount) return null
+            val slot = pageSlots.getOrNull(key.pageIndex) as? PageSlot.PdfPage ?: return null
+            if (closed || slot.pdfPageIndex !in 0 until pdfPageCount) return null
             if (spec.widthPx <= 0 || spec.heightPx <= 0) return null
             return try {
-                renderer.openPage(key.pageIndex).use { page ->
+                renderer.openPage(slot.pdfPageIndex).use { page ->
                     val pageW = page.width.toFloat().coerceAtLeast(1f)
                     val pageH = page.height.toFloat().coerceAtLeast(1f)
 
@@ -130,9 +221,10 @@ class PdfDocumentSession private constructor(
         maxDimensionPx: Int = 2048
     ): ExportPageRender? {
         synchronized(renderLock) {
-            if (closed || pageIndex !in 0 until pageCount) return null
+            val slot = pageSlots.getOrNull(pageIndex) as? PageSlot.PdfPage ?: return null
+            if (closed || slot.pdfPageIndex !in 0 until pdfPageCount) return null
             return try {
-                renderer.openPage(pageIndex).use { page ->
+                renderer.openPage(slot.pdfPageIndex).use { page ->
                     val pageW = page.width.toFloat().coerceAtLeast(1f)
                     val pageH = page.height.toFloat().coerceAtLeast(1f)
                     val safeScale = renderScale.coerceIn(0.5f, 4.0f)
@@ -165,29 +257,40 @@ class PdfDocumentSession private constructor(
 
     fun renderPageThumbnail(pageIndex: Int, maxEdgePx: Int = 220): Bitmap? {
         synchronized(renderLock) {
-            if (closed || pageIndex !in 0 until pageCount) return null
+            if (closed) return null
+            val slot = pageSlots.getOrNull(pageIndex) ?: return null
             return try {
-                renderer.openPage(pageIndex).use { page ->
-                    val pageW = page.width.toFloat().coerceAtLeast(1f)
-                    val pageH = page.height.toFloat().coerceAtLeast(1f)
-                    val targetMax = maxEdgePx.coerceIn(120, 360)
-                    val outW: Int
-                    val outH: Int
-                    if (pageH >= pageW) {
-                        outH = targetMax
-                        outW = ((targetMax.toFloat() * pageW) / pageH)
-                            .roundToInt()
-                            .coerceIn(72, targetMax)
-                    } else {
-                        outW = targetMax
-                        outH = ((targetMax.toFloat() * pageH) / pageW)
-                            .roundToInt()
-                            .coerceIn(72, targetMax)
+                val targetMax = maxEdgePx.coerceIn(120, 360)
+                when (slot) {
+                    is PageSlot.PdfPage -> {
+                        if (slot.pdfPageIndex !in 0 until pdfPageCount) return null
+                        renderer.openPage(slot.pdfPageIndex).use { page ->
+                            val pageW = page.width.toFloat().coerceAtLeast(1f)
+                            val pageH = page.height.toFloat().coerceAtLeast(1f)
+                            val (outW, outH) = computeThumbSize(pageW, pageH, targetMax)
+                            val bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+                            bitmap.eraseColor(Color.WHITE)
+                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            bitmap
+                        }
                     }
-                    val bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
-                    bitmap.eraseColor(Color.WHITE)
-                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    bitmap
+                    is PageSlot.NotePage -> {
+                        val pageW = slot.record.widthPt.coerceAtLeast(1f)
+                        val pageH = slot.record.heightPt.coerceAtLeast(1f)
+                        val (outW, outH) = computeThumbSize(pageW, pageH, targetMax)
+                        val bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+                        bitmap.eraseColor(Color.WHITE)
+                        val canvas = Canvas(bitmap)
+                        canvas.scale(outW.toFloat() / pageW, outH.toFloat() / pageH)
+                        NotePageTemplateRenderer().drawTemplate(
+                            canvas = canvas,
+                            template = slot.record.template,
+                            widthPt = pageW,
+                            heightPt = pageH,
+                            filterMode = ReadingFilterMode.NORMAL
+                        )
+                        bitmap
+                    }
                 }
             } catch (_: OutOfMemoryError) {
                 null
@@ -197,18 +300,40 @@ class PdfDocumentSession private constructor(
         }
     }
 
+    private fun computeThumbSize(pageW: Float, pageH: Float, targetMax: Int): Pair<Int, Int> {
+        return if (pageH >= pageW) {
+            val outH = targetMax
+            val outW = ((targetMax.toFloat() * pageW) / pageH).roundToInt().coerceIn(72, targetMax)
+            outW to outH
+        } else {
+            val outW = targetMax
+            val outH = ((targetMax.toFloat() * pageH) / pageW).roundToInt().coerceIn(72, targetMax)
+            outW to outH
+        }
+    }
+
     fun updateLayoutIfPageSizeChanged(
         pageIndex: Int,
         actualWidthPt: Float,
         actualHeightPt: Float
     ): Boolean {
-        val current = layout
-        val updated = PdfViewportMath.withUpdatedPageSize(current, pageIndex, actualWidthPt, actualHeightPt)
-        if (updated !== current) {
-            layout = updated
-            return true
+        synchronized(renderLock) {
+            val slot = pageSlots.getOrNull(pageIndex) as? PageSlot.PdfPage ?: return false
+            if (slot.pdfPageIndex !in 0 until pdfPageCount) return false
+            pdfPageSizes[slot.pdfPageIndex] = PageSize(
+                widthPt = actualWidthPt.coerceAtLeast(1f),
+                heightPt = actualHeightPt.coerceAtLeast(1f)
+            )
+            pdfPageConfirmed[slot.pdfPageIndex] = true
+
+            val current = layout
+            val updated = PdfViewportMath.withUpdatedPageSize(current, pageIndex, actualWidthPt, actualHeightPt)
+            if (updated !== current) {
+                layout = updated
+                return true
+            }
+            return false
         }
-        return false
     }
 
     override fun close() {
@@ -224,7 +349,11 @@ class PdfDocumentSession private constructor(
         private const val INITIAL_PROBE_COUNT = 16
 
         @Throws(IOException::class, SecurityException::class)
-        fun open(context: Context, uri: Uri): PdfDocumentSession {
+        fun open(
+            context: Context,
+            uri: Uri,
+            initialNoteManifest: VirtualNoteManifest = VirtualNoteManifest.EMPTY
+        ): PdfDocumentSession {
             val resolver = context.contentResolver
             val displayName = resolveDisplayName(resolver, uri)
             val pfd = openParcelFileDescriptor(resolver, uri)
@@ -259,16 +388,15 @@ class PdfDocumentSession private constructor(
                     sizes.add(fallbackSize)
                 }
 
-                val layout = PdfViewportMath.buildLayout(
-                    pageSizes = sizes,
-                    confirmedCount = probeCount
-                )
+                val confirmed = BooleanArray(totalPages) { idx -> idx < probeCount }
                 return PdfDocumentSession(
                     uri = uri,
                     displayName = displayName,
                     fileDescriptor = pfd,
                     renderer = renderer,
-                    initialLayout = layout
+                    initialPdfPageSizes = sizes,
+                    initialPdfPageConfirmed = confirmed,
+                    initialNoteManifest = initialNoteManifest
                 )
             } catch (t: Throwable) {
                 runCatching { renderer.close() }

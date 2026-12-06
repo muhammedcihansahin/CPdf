@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.text.Editable
 import android.text.TextWatcher
@@ -39,9 +40,12 @@ import com.cpdf.app.library.LibraryFolder
 import com.cpdf.app.library.LibraryRepository
 import com.cpdf.app.library.LibrarySortOrder
 import com.cpdf.app.library.LibraryViewMode
+import com.cpdf.app.storage.CpinkBackupManager
 import com.cpdf.app.storage.InkSidecarRepository
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.progressindicator.LinearProgressIndicator
 import java.io.File
+import java.io.IOException
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -149,6 +153,22 @@ class MainActivity : AppCompatActivity() {
                     )
                 )
             }
+        }
+    }
+
+    private val createBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri != null) {
+            startBackupExport(uri)
+        }
+    }
+
+    private val importBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            startBackupImport(uri)
         }
     }
 
@@ -279,6 +299,7 @@ class MainActivity : AppCompatActivity() {
             applyLayoutManager()
         }
         binding.btnSort.setOnClickListener { showSortPopupMenu(it) }
+        binding.btnBackup.setOnClickListener { showBackupPopupMenu(it) }
         binding.btnBackRoot.setOnClickListener { navigateToRootFolder() }
 
         binding.btnClearSearch.setOnClickListener {
@@ -772,6 +793,151 @@ class MainActivity : AppCompatActivity() {
             .apply()
     }
 
+    private fun showBackupPopupMenu(anchor: View) {
+        PopupMenu(this, anchor).apply {
+            menu.add(0, MENU_BACKUP_EXPORT, 0, R.string.backup_menu_export)
+            menu.add(0, MENU_BACKUP_IMPORT, 1, R.string.backup_menu_import)
+            setOnMenuItemClickListener { item ->
+                when (item.itemId) {
+                    MENU_BACKUP_EXPORT -> {
+                        createBackupLauncher.launch(CpinkBackupManager.buildSuggestedBackupFileName())
+                        true
+                    }
+                    MENU_BACKUP_IMPORT -> {
+                        importBackupLauncher.launch(arrayOf("*/*"))
+                        true
+                    }
+                    else -> false
+                }
+            }
+            show()
+        }
+    }
+
+    private fun showIndeterminateProgressDialog(titleRes: Int, messageRes: Int): androidx.appcompat.app.AlertDialog {
+        val dp = resources.displayMetrics.density
+        val padH = (24 * dp).roundToInt()
+        val padV = (16 * dp).roundToInt()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padH, padV, padH, (12 * dp).roundToInt())
+        }
+        val msgView = TextView(this).apply {
+            setText(messageRes)
+            textSize = 14f
+        }
+        val bar = LinearProgressIndicator(this).apply {
+            isIndeterminate = true
+            setPadding(0, (14 * dp).roundToInt(), 0, 0)
+        }
+        container.addView(msgView)
+        container.addView(bar)
+        return MaterialAlertDialogBuilder(this)
+            .setTitle(titleRes)
+            .setView(container)
+            .setCancelable(false)
+            .show()
+    }
+
+    private fun startBackupExport(destinationUri: Uri) {
+        val progressDialog = showIndeterminateProgressDialog(
+            titleRes = R.string.backup_export_progress_title,
+            messageRes = R.string.backup_export_progress_message
+        )
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val out = contentResolver.openOutputStream(destinationUri, "w")
+                        ?: throw IOException("Unable to open backup destination")
+                    out.use { stream ->
+                        CpinkBackupManager.exportBackup(
+                            libraryRepo = libraryRepository,
+                            sidecarRepo = sidecarRepository,
+                            out = stream,
+                            appVersion = BuildConfig.VERSION_NAME
+                        )
+                    }
+                }
+            }
+            if (isFinishing || isDestroyed) return@launch
+            progressDialog.dismiss()
+            result.onSuccess { res ->
+                MaterialAlertDialogBuilder(this@MainActivity)
+                    .setTitle(R.string.backup_export_success_title)
+                    .setMessage(
+                        getString(
+                            R.string.backup_export_success_message,
+                            res.folderCount,
+                            res.documentCount,
+                            res.sidecarFileCount
+                        )
+                    )
+                    .setPositiveButton(R.string.backup_ok_button, null)
+                    .show()
+            }.onFailure {
+                withContext(Dispatchers.IO) {
+                    runCatching { DocumentsContract.deleteDocument(contentResolver, destinationUri) }
+                }
+                Toast.makeText(
+                    this@MainActivity,
+                    R.string.backup_export_failed,
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    private fun startBackupImport(sourceUri: Uri) {
+        val progressDialog = showIndeterminateProgressDialog(
+            titleRes = R.string.backup_import_progress_title,
+            messageRes = R.string.backup_import_progress_message
+        )
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val input = contentResolver.openInputStream(sourceUri)
+                        ?: throw IOException("Unable to open backup file")
+                    input.use { stream ->
+                        CpinkBackupManager.importBackup(
+                            libraryRepo = libraryRepository,
+                            sidecarRepo = sidecarRepository,
+                            input = stream
+                        )
+                    }
+                }
+            }
+            if (isFinishing || isDestroyed) return@launch
+            progressDialog.dismiss()
+            result.onSuccess { res ->
+                coverLoader.clearFailures()
+                coverLoader.clearMemory()
+                reloadLibrary(refreshFromDisk = true)
+                MaterialAlertDialogBuilder(this@MainActivity)
+                    .setTitle(R.string.backup_import_success_title)
+                    .setMessage(
+                        getString(
+                            R.string.backup_import_success_message,
+                            res.appVersionFromBackup,
+                            res.addedFolders,
+                            res.addedDocuments,
+                            res.updatedDocuments,
+                            res.mergedSidecarPages,
+                            res.mergedBookmarkFiles,
+                            res.mergedNoteManifests
+                        )
+                    )
+                    .setPositiveButton(R.string.backup_ok_button, null)
+                    .show()
+            }.onFailure {
+                Toast.makeText(
+                    this@MainActivity,
+                    R.string.backup_import_failed,
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
     companion object {
         private const val PREFS_NAME = "cpdf_prefs"
         private const val KEY_SORT_ORDER = "library_sort_order"
@@ -783,5 +949,7 @@ class MainActivity : AppCompatActivity() {
         private const val MENU_SORT_RECENT = 5
         private const val MENU_SORT_NAME = 6
         private const val MENU_SORT_ANNOTATED = 7
+        private const val MENU_BACKUP_EXPORT = 8
+        private const val MENU_BACKUP_IMPORT = 9
     }
 }

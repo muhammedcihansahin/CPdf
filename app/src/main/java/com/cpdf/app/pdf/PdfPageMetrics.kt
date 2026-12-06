@@ -65,6 +65,19 @@ object PdfViewportMath {
         confirmedCount: Int = pageSizes.size,
         pageGapPt: Float = DEFAULT_PAGE_GAP_PT
     ): DocumentLayout {
+        val flags = BooleanArray(pageSizes.size) { idx -> idx < confirmedCount }
+        return buildLayout(
+            pageSizes = pageSizes,
+            confirmedFlags = flags,
+            pageGapPt = pageGapPt
+        )
+    }
+
+    fun buildLayout(
+        pageSizes: List<PageSize>,
+        confirmedFlags: BooleanArray,
+        pageGapPt: Float = DEFAULT_PAGE_GAP_PT
+    ): DocumentLayout {
         if (pageSizes.isEmpty()) {
             return DocumentLayout(
                 pages = emptyList(),
@@ -82,6 +95,7 @@ object PdfViewportMath {
             val w = size.widthPt.coerceAtLeast(1f)
             val h = size.heightPt.coerceAtLeast(1f)
             val left = (maxWidthPt - w) * 0.5f
+            val confirmed = index < confirmedFlags.size && confirmedFlags[index]
             layouts.add(
                 PageLayout(
                     index = index,
@@ -89,7 +103,7 @@ object PdfViewportMath {
                     heightPt = h,
                     leftPt = left,
                     topPt = currentTop,
-                    dimensionsConfirmed = index < confirmedCount
+                    dimensionsConfirmed = confirmed
                 )
             )
             currentTop += h

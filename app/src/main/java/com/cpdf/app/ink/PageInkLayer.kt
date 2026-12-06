@@ -192,6 +192,10 @@ class DocumentInkStore {
 
     fun nextStrokeId(): Long = nextId++
 
+    fun removePage(pageIndex: Int) {
+        pages.remove(pageIndex)
+    }
+
     fun clearAll() {
         pages.clear()
         nextId = 1L

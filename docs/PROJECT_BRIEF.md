@@ -2,9 +2,9 @@
 
 ## Proje Durumu
 
-- **Durum:** `v1.1 Geliştirme Aşamasında (Görev 07–11 yol haritası; v1.0 APK hazır)`
+- **Durum:** `CPdf v1.1 Yayınlandı (Görev 01–11 tamamlandı; v1.0 ve v1.1 APK'lar hazır)`
 - **Amaç:** Samsung Notes benzeri, çok büyük boyutlu ve çok sayfalı PDF dosyalarında bile kasmadan çalışan, özel jest (gesture) ve S-Pen/Stylus destekli yüksek performanslı Android PDF okuma, yazma ve çizim uygulaması.
-- **Mevcut Aşama:** `v1.0` yayınlandı (`apkler/CPdf-v1.0.apk`); kullanıcının seçtiği 7 yeni GUI ve üretkenlik özelliği için `v1.1` (`Görev 07–11`) geliştiriliyor.
+- **Mevcut Aşama:** `v1.1` yayınlandı (`apkler/CPdf-v1.1.apk`, `versionCode = 2`, `versionName = "1.1"`); kullanıcı tarafından seçilen tüm `v1.1` GUI ve üretkenlik özellikleri (`Görev 07–11`) tamamlandı.
 
 ## Teknik Altyapı (CPdf)
 
@@ -86,3 +86,4 @@ Samsung Notes benzeri yüksek performanslı Android PDF okuma, yazma ve çizim u
 | 2026-12-05 | Tüm mimari ve UX kararları kullanıcıyla netleştirildi (Kotlin + Native Canvas + `PdfRenderer`/Tile+LRU, 0.8 sn devamlı yazım penceresi, 2/3 parmak Undo/Redo + Pinch, S-Pen doğrudan yazım, 3 kalem + favori çubuk + çizgi/alan silgisi + şekil düzeltme, klasörlü kütüphane + sidecar/PDF dışa aktarma) ve 6 görevlik yol haritası oluşturuldu. | Büyük PDF dosyalarında maksimum performans sağlamak ve kullanıcıya özel parmak/S-Pen jest akışını aşamalı, doğrulanabilir dikey dilimlerle hayata geçirmek. |
 | 2026-12-05 | `CPdf v1.0` sürümü tamamlandı: 6 dikey görev paketi, 46/46 birim test ve `apkler/CPdf-v1.0.apk` üretildi. | Tüm temel özellikler (büyük PDF motoru, özel parmak/S-Pen jestleri, kalem/silgi/şekil, sidecar/PDF dışa aktarma ve klasörlü kütüphane) doğrulanmış v1.0 çıkışına ulaştı. |
 | 2026-12-05 | Kullanıcı seçimi doğrultusunda `v1.1` kapsamı belirlendi ve 5 görevlik (`07`–`11`) yol haritası oluşturuldu (kapak/grid/renkli klasörler, tam ekran/sürgü/okuma filtreleri, sayfa ızgarası/yer imleri, Kement/Lasso aracı, ara not sayfaları + `.cpink` yedekleme). | Seçilen 7 GUI ve üretkenlik özelliğini dengeli, test edilebilir dikey görev paketleriyle sırasıyla geliştirmek ve `v1.1` APK çıkışına ulaştırmak. |
+| 2026-12-06 | `CPdf v1.1` tamamlandı: `Görev 07–11` uygulandı, `65/65` birim test + `lintVitalRelease` geçti ve `apkler/CPdf-v1.1.apk` (`versionCode = 2`, `versionName = "1.1"`) üretildi. | Sanal ara not sayfaları (`BLANK`/`LINED`/`GRID`/`DOTS`), ZIP tabanlı `.cpink` yedekleme/geri yükleme ve önceki `v1.1` özelliklerinin tamamını kararlı sürüme ulaştırmak. |

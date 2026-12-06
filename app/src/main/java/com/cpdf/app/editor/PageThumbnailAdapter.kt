@@ -22,7 +22,8 @@ class PageThumbnailAdapter(
     private val coroutineScope: CoroutineScope,
     readingFilterMode: ReadingFilterMode,
     private val onPageClicked: (Int) -> Unit,
-    private val onBookmarkToggleClicked: (Int) -> Unit
+    private val onBookmarkToggleClicked: (Int) -> Unit,
+    private val onDeleteNoteClicked: (Int) -> Unit = {}
 ) : RecyclerView.Adapter<PageThumbnailAdapter.ThumbViewHolder>() {
 
     private val entries = ArrayList<PageThumbnailEntry>()
@@ -87,7 +88,11 @@ class PageThumbnailAdapter(
             val displayPageNum = (pageIdx + 1).toString()
 
             binding.tvThumbPlaceholder.text = displayPageNum
-            binding.tvThumbPageNumber.text = displayPageNum
+            binding.tvThumbPageNumber.text = if (entry.isVirtualNote) {
+                ctx.getString(R.string.page_nav_note_label_format, pageIdx + 1)
+            } else {
+                displayPageNum
+            }
             binding.thumbPaperFrame.setBackgroundColor(paperBgColor)
             binding.ivPageThumb.colorFilter = thumbColorFilter
 
@@ -122,6 +127,20 @@ class PageThumbnailAdapter(
             } else {
                 binding.btnThumbBookmark.setImageResource(R.drawable.ic_bookmark_outline)
                 binding.btnThumbBookmark.setColorFilter(pillTextColor)
+            }
+
+            if (entry.isVirtualNote) {
+                binding.btnThumbDeleteNote.visibility = View.VISIBLE
+                binding.btnThumbDeleteNote.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor((pillBgColor and 0x00FFFFFF) or (210 shl 24))
+                }
+                binding.btnThumbDeleteNote.setOnClickListener {
+                    onDeleteNoteClicked(pageIdx)
+                }
+            } else {
+                binding.btnThumbDeleteNote.visibility = View.GONE
+                binding.btnThumbDeleteNote.setOnClickListener(null)
             }
 
             val cached = loader.getCachedSync(pageIdx)

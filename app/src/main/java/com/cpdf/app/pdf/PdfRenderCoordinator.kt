@@ -72,6 +72,7 @@ class PdfRenderCoordinator(
                     continue
                 }
 
+                val gen = session.layoutGeneration
                 val rendered = when (nextTask) {
                     is RenderTask.BasePreview -> session.renderBasePreview(
                         pageIndex = nextTask.pageIndex,
@@ -84,7 +85,7 @@ class PdfRenderCoordinator(
                     )
                 }
 
-                if (rendered != null && !closed) {
+                if (rendered != null && !closed && gen == session.layoutGeneration) {
                     tileCache.put(rendered.key, rendered.bitmap)
                     val layoutChanged = session.updateLayoutIfPageSizeChanged(
                         pageIndex = rendered.key.pageIndex,
@@ -92,7 +93,7 @@ class PdfRenderCoordinator(
                         actualHeightPt = rendered.actualPageHeightPt
                     )
                     withContext(Dispatchers.Main.immediate) {
-                        if (!closed) {
+                        if (!closed && gen == session.layoutGeneration) {
                             onTileRendered(rendered, layoutChanged)
                         }
                     }

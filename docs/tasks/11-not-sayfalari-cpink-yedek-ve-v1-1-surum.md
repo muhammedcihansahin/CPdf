@@ -1,6 +1,6 @@
 # 11 - Sayfalar Arasına Not Sayfası Ekleme, `.cpink` Yedek Paketi ve `v1.1` APK Çıkışı
 
-- **Durum:** `[ ]` Beklemede
+- **Durum:** `[x]` Tamamlandı
 - **Bağımlılıklar:** `10`
 - **Hedef Kapsam:** Sanal not sayfaları (çizgili/kareli/noktalı), `.cpink` yedekleme/geri yükleme ve `v1.1` sürüm çıkışı
 
@@ -24,17 +24,17 @@ Kullanıcının herhangi bir PDF sayfasının önüne veya arkasına **çizgili,
 
 ## Yapılacaklar
 
-- [ ] PDF dosya yapısını bozmadan sidecar manifestinde tutulan **Sanal Not Sayfaları** (`BLANK`, `LINED`, `GRID`, `DOTS`) modelini ve sayfa indeks eşlemesini oluştur.
-- [ ] `PdfCanvasView`, `PageNavigatorSheet` ve `PdfVectorExporter` içine çizgili/kareli/noktalı şablon çizimini ve gerçek PDF sayfası olarak dışa aktarmayı entegre et.
-- [ ] Tüm klasör indeksini, yer imlerini, not sayfalarını ve binary ink sidecar dosyalarını ZIP tabanlı **`.cpink`** arşivine yazan ve çakışma güvenli geri yükleyen `CpinkBackupManager` modülünü yaz ve kütüphane menüsüne bağla.
-- [ ] `app/build.gradle.kts` içinde `versionCode = 2`, `versionName = "1.1"` yap; `MainActivity` ve `GestureGuideDialog` içinde `CPdf v1.1` gösterimini doğrula.
-- [ ] Birim testleri, `./gradlew assembleDebug assembleRelease testDebugUnitTest --stacktrace` ile doğrula ve `apkler/CPdf-v1.1.apk` çıktısını üret.
+- [x] PDF dosya yapısını bozmadan sidecar manifestinde tutulan **Sanal Not Sayfaları** (`BLANK`, `LINED`, `GRID`, `DOTS`) modelini ve sayfa indeks eşlemesini oluştur.
+- [x] `PdfCanvasView`, `PageNavigatorSheet` ve `PdfVectorExporter` içine çizgili/kareli/noktalı şablon çizimini ve gerçek PDF sayfası olarak dışa aktarmayı entegre et.
+- [x] Tüm klasör indeksini, yer imlerini, not sayfalarını ve binary ink sidecar dosyalarını ZIP tabanlı **`.cpink`** arşivine yazan ve çakışma güvenli geri yükleyen `CpinkBackupManager` modülünü yaz ve kütüphane menüsüne bağla.
+- [x] `app/build.gradle.kts` içinde `versionCode = 2`, `versionName = "1.1"` yap; `MainActivity` ve `GestureGuideDialog` içinde `CPdf v1.1` gösterimini doğrula.
+- [x] Birim testleri, `./gradlew assembleDebug assembleRelease testDebugUnitTest --stacktrace` ile doğrula ve `apkler/CPdf-v1.1.apk` çıktısını üret.
 
 ## Doğrulama / Kabul Kriterleri
 
-- [ ] Ara not sayfaları hem düzenleme modunda hem dışa aktarılan PDF dosyasında eksiksiz görünür.
-- [ ] `.cpink` yedeklemesi başka bir cihaza/temiz depolamaya geri yüklendiğinde tüm klasörler, renkler ve el yazısı notları korunur.
-- [ ] `apkler/CPdf-v1.1.apk` hazır ve `./gradlew assembleDebug assembleRelease testDebugUnitTest --stacktrace` hatasız geçer.
+- [x] Ara not sayfaları hem düzenleme modunda hem dışa aktarılan PDF dosyasında eksiksiz görünür.
+- [x] `.cpink` yedeklemesi başka bir cihaza/temiz depolamaya geri yüklendiğinde tüm klasörler, renkler ve el yazısı notları korunur.
+- [x] `apkler/CPdf-v1.1.apk` hazır ve `./gradlew assembleDebug assembleRelease testDebugUnitTest --stacktrace` hatasız geçer.
 
 ## Notlar ve Kararlar
 

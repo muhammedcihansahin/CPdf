@@ -299,6 +299,105 @@ class LibraryRepository(private val rootDir: File) {
         }
     }
 
+    data class LibraryMergeResult(
+        val addedFolders: Int,
+        val addedDocuments: Int,
+        val updatedDocuments: Int
+    )
+
+    fun mergeSnapshot(incoming: LibrarySnapshot): LibraryMergeResult {
+        synchronized(ioLock) {
+            val current = loadInternal()
+            val mergedFolders = current.folders.toMutableList()
+            val existingFolderIds = HashSet<String>(mergedFolders.size)
+            val existingFolderNamesLower = HashMap<String, String>(mergedFolders.size)
+            for (folder in mergedFolders) {
+                existingFolderIds.add(folder.id)
+                existingFolderNamesLower[folder.name.trim().lowercase()] = folder.id
+            }
+
+            val folderIdMap = HashMap<String, String>(incoming.folders.size)
+            var addedFolders = 0
+            for (incFolder in incoming.folders) {
+                if (incFolder.id in existingFolderIds) {
+                    folderIdMap[incFolder.id] = incFolder.id
+                    continue
+                }
+                val matchByNameId = existingFolderNamesLower[incFolder.name.trim().lowercase()]
+                if (matchByNameId != null) {
+                    folderIdMap[incFolder.id] = matchByNameId
+                    continue
+                }
+                mergedFolders.add(incFolder)
+                existingFolderIds.add(incFolder.id)
+                existingFolderNamesLower[incFolder.name.trim().lowercase()] = incFolder.id
+                folderIdMap[incFolder.id] = incFolder.id
+                addedFolders++
+            }
+
+            val mergedDocs = current.documents.toMutableList()
+            val docIndexByKey = HashMap<String, Int>(mergedDocs.size)
+            for (i in mergedDocs.indices) {
+                docIndexByKey[mergedDocs[i].documentKey] = i
+            }
+
+            var addedDocuments = 0
+            var updatedDocuments = 0
+            for (incDoc in incoming.documents) {
+                val rawTargetFolder = incDoc.folderId?.let { folderIdMap[it] ?: it }
+                val safeIncomingFolder = rawTargetFolder?.takeIf { it in existingFolderIds }
+                val existingIdx = docIndexByKey[incDoc.documentKey]
+                if (existingIdx == null) {
+                    val inserted = incDoc.copy(folderId = safeIncomingFolder)
+                    docIndexByKey[inserted.documentKey] = mergedDocs.size
+                    mergedDocs.add(inserted)
+                    addedDocuments++
+                } else {
+                    val existing = mergedDocs[existingIdx]
+                    val resolvedFolder = existing.folderId?.takeIf { it in existingFolderIds }
+                        ?: safeIncomingFolder
+                    val resolvedPages = max(existing.pageCount, incDoc.pageCount)
+                    val rawLastPage = if (incDoc.lastOpenedAtMs > existing.lastOpenedAtMs) {
+                        incDoc.lastPageIndex
+                    } else {
+                        existing.lastPageIndex
+                    }
+                    val resolvedLastPage = if (resolvedPages > 0) {
+                        rawLastPage.coerceIn(0, resolvedPages - 1)
+                    } else {
+                        rawLastPage.coerceAtLeast(0)
+                    }
+                    val mergedDoc = existing.copy(
+                        displayName = existing.displayName.ifBlank { incDoc.displayName },
+                        folderId = resolvedFolder,
+                        pageCount = resolvedPages,
+                        lastPageIndex = resolvedLastPage,
+                        annotatedPageCount = max(existing.annotatedPageCount, incDoc.annotatedPageCount),
+                        lastOpenedAtMs = max(existing.lastOpenedAtMs, incDoc.lastOpenedAtMs),
+                        lastModifiedAtMs = max(existing.lastModifiedAtMs, incDoc.lastModifiedAtMs)
+                    )
+                    if (mergedDoc != existing) {
+                        mergedDocs[existingIdx] = mergedDoc
+                        updatedDocuments++
+                    }
+                }
+            }
+
+            if (addedFolders > 0 || addedDocuments > 0 || updatedDocuments > 0) {
+                saveInternal(LibrarySnapshot(mergedFolders, mergedDocs))
+            }
+            return LibraryMergeResult(
+                addedFolders = addedFolders,
+                addedDocuments = addedDocuments,
+                updatedDocuments = updatedDocuments
+            )
+        }
+    }
+
+    fun exportSnapshotText(): String {
+        return serializeSnapshot(load())
+    }
+
     fun queryVisibleItems(
         currentFolderId: String?,
         searchQuery: String,
@@ -410,14 +509,55 @@ class LibraryRepository(private val rootDir: File) {
             return LibrarySnapshot(emptyList(), emptyList())
         }
         return try {
-            val lines = indexFile.readLines(StandardCharsets.UTF_8)
-            if (lines.isEmpty() || lines[0] != FORMAT_HEADER) {
+            parseSnapshot(indexFile.readText(StandardCharsets.UTF_8))
+        } catch (_: IOException) {
+            LibrarySnapshot(emptyList(), emptyList())
+        }
+    }
+
+    private fun saveInternal(snapshot: LibrarySnapshot) {
+        if (!rootDir.exists() && !rootDir.mkdirs()) {
+            return
+        }
+        val content = serializeSnapshot(snapshot)
+
+        val tmpFile = File(rootDir, "$INDEX_FILE_NAME.tmp")
+        try {
+            FileOutputStream(tmpFile).use { fos ->
+                fos.write(content.toByteArray(StandardCharsets.UTF_8))
+                fos.flush()
+            }
+            if (indexFile.exists() && !indexFile.delete()) {
+                if (!tmpFile.renameTo(indexFile)) {
+                    tmpFile.delete()
+                }
+                return
+            }
+            if (!tmpFile.renameTo(indexFile)) {
+                tmpFile.delete()
+            }
+        } catch (_: IOException) {
+            tmpFile.delete()
+        }
+    }
+
+    companion object {
+        const val LIBRARY_DIR_NAME = "library"
+        const val INDEX_FILE_NAME = "library_index.v1"
+        private const val FORMAT_HEADER = "CPDF_LIB_V1"
+        private const val RECORD_FOLDER = "F"
+        private const val RECORD_DOCUMENT = "D"
+        private const val RECENT_SECTION_LIMIT = 3
+
+        fun parseSnapshot(rawContent: String): LibrarySnapshot {
+            val lines = rawContent.lineSequence().toList()
+            if (lines.isEmpty() || lines[0].trimEnd('\r') != FORMAT_HEADER) {
                 return LibrarySnapshot(emptyList(), emptyList())
             }
             val folders = ArrayList<LibraryFolder>()
             val docs = ArrayList<LibraryDocument>()
             for (i in 1 until lines.size) {
-                val line = lines[i]
+                val line = lines[i].trimEnd('\r')
                 if (line.isBlank()) continue
                 val parts = line.split('\t')
                 when (parts.firstOrNull()) {
@@ -462,65 +602,33 @@ class LibraryRepository(private val rootDir: File) {
                     }
                 }
             }
-            LibrarySnapshot(folders, docs)
-        } catch (_: IOException) {
-            LibrarySnapshot(emptyList(), emptyList())
-        }
-    }
-
-    private fun saveInternal(snapshot: LibrarySnapshot) {
-        if (!rootDir.exists() && !rootDir.mkdirs()) {
-            return
-        }
-        val sb = StringBuilder(512)
-        sb.append(FORMAT_HEADER).append('\n')
-        for (folder in snapshot.folders) {
-            sb.append(RECORD_FOLDER).append('\t')
-                .append(escapeField(folder.id)).append('\t')
-                .append(escapeField(folder.name)).append('\t')
-                .append(folder.createdAtMs).append('\t')
-                .append(escapeField(folder.color.key)).append('\n')
-        }
-        for (doc in snapshot.documents) {
-            sb.append(RECORD_DOCUMENT).append('\t')
-                .append(escapeField(doc.documentKey)).append('\t')
-                .append(escapeField(doc.uriString)).append('\t')
-                .append(escapeField(doc.displayName)).append('\t')
-                .append(escapeField(doc.folderId.orEmpty())).append('\t')
-                .append(doc.pageCount).append('\t')
-                .append(doc.lastPageIndex).append('\t')
-                .append(doc.annotatedPageCount).append('\t')
-                .append(doc.lastOpenedAtMs).append('\t')
-                .append(doc.lastModifiedAtMs).append('\n')
+            return LibrarySnapshot(folders, docs)
         }
 
-        val tmpFile = File(rootDir, "$INDEX_FILE_NAME.tmp")
-        try {
-            FileOutputStream(tmpFile).use { fos ->
-                fos.write(sb.toString().toByteArray(StandardCharsets.UTF_8))
-                fos.flush()
+        fun serializeSnapshot(snapshot: LibrarySnapshot): String {
+            val sb = StringBuilder(512)
+            sb.append(FORMAT_HEADER).append('\n')
+            for (folder in snapshot.folders) {
+                sb.append(RECORD_FOLDER).append('\t')
+                    .append(escapeField(folder.id)).append('\t')
+                    .append(escapeField(folder.name)).append('\t')
+                    .append(folder.createdAtMs).append('\t')
+                    .append(escapeField(folder.color.key)).append('\n')
             }
-            if (indexFile.exists() && !indexFile.delete()) {
-                if (!tmpFile.renameTo(indexFile)) {
-                    tmpFile.delete()
-                }
-                return
+            for (doc in snapshot.documents) {
+                sb.append(RECORD_DOCUMENT).append('\t')
+                    .append(escapeField(doc.documentKey)).append('\t')
+                    .append(escapeField(doc.uriString)).append('\t')
+                    .append(escapeField(doc.displayName)).append('\t')
+                    .append(escapeField(doc.folderId.orEmpty())).append('\t')
+                    .append(doc.pageCount).append('\t')
+                    .append(doc.lastPageIndex).append('\t')
+                    .append(doc.annotatedPageCount).append('\t')
+                    .append(doc.lastOpenedAtMs).append('\t')
+                    .append(doc.lastModifiedAtMs).append('\n')
             }
-            if (!tmpFile.renameTo(indexFile)) {
-                tmpFile.delete()
-            }
-        } catch (_: IOException) {
-            tmpFile.delete()
+            return sb.toString()
         }
-    }
-
-    companion object {
-        const val LIBRARY_DIR_NAME = "library"
-        private const val INDEX_FILE_NAME = "library_index.v1"
-        private const val FORMAT_HEADER = "CPDF_LIB_V1"
-        private const val RECORD_FOLDER = "F"
-        private const val RECORD_DOCUMENT = "D"
-        private const val RECENT_SECTION_LIMIT = 3
 
         private fun escapeField(raw: String): String {
             if (raw.isEmpty()) return ""

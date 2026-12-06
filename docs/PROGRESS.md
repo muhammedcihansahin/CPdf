@@ -1,21 +1,23 @@
 # Proje İlerleme Durumu
 
-- **Güncel Durum:** `v1.1 Geliştirme — Görev 10 Tamamlandı (Sıradaki: Görev 11)`
-- **Aktif Görev Dosyası:** `docs/tasks/11-not-sayfalari-cpink-yedek-ve-v1-1-surum.md`
-- **Son Güncelleme:** `2026-12-05`
+- **Güncel Durum:** `CPdf v1.1 Tamamlandı ve Yayınlandı (Görev 07–11 Tamamlandı)`
+- **Aktif Görev Dosyası:** `-`
+- **Son Güncelleme:** `2026-12-06`
 
 ## Sıradaki Adım (`"haydi devam"` için)
 
-- `docs/TASKS.md` içindeki `v1.1` yol haritasının 5. ve son paketi olan **Görev 11 (`11-not-sayfalari-cpink-yedek-ve-v1-1-surum.md`)** dosyasını açıp sayfalar arasına not sayfası ekleme, `.cpink` yedek paketi ve `v1.1` APK çıkışını geliştir.
+- `v1.1` yol haritasındaki tüm görevler (**Görev 07–11**) tamamlandı ve `apkler/CPdf-v1.1.apk` yayınlandı. Kullanıcı yeni özellik veya `v1.2` iyileştirmeleri istediğinde yeni görev paketleri oluşturulacaktır.
 
 ## Son Tamamlanan İşlem
 
-- **Görev 10 (`10-kement-lasso-secim-ve-duzenleme-araci.md`) tamamlandı:**
-  - `LassoTool.kt`: Ray-casting (`isPointInPolygon`), dokunma toleranslı kement seçimi (`findStrokesInLasso`), bounding-box hesaplama (`StrokeBounds`, `LassoSelection`), belge içi pano (`InkClipboard`), taşıma/ölçekleme/döndürme/renk-kalınlık güncelleme/yapıştırma klonlama (`LassoTransformer`) ve `InkCommand.PageSnapshotDelta` üzerinden **Undo/Redo** uyumlu `LassoCommandHelper` eklendi.
-  - `PdfCanvasView.kt`: Kement modu (`lassoModeEnabled`), ayırmasız canlı dönüşüm önizlemesi, kesik çizgili kement izi + döndürülmüş seçim dörtgeni + 4 köşe/üst döndürme tutamacı (`drawPageLassoOverlay`), kement modundayken 2/3 parmak hareketlerinin `TouchRouter` üzerinden akıcı çalışması için çoklu dokunuş yönlendirmesi ve kopyala/yapıştır/sil/renk/kalınlık eylemleri eklendi.
-  - `FavoritePensBarView.kt`, `view_favorite_pens_bar.xml`, `EditorActivity.kt`, `activity_editor.xml`, `strings.xml` ve 6 yeni vektör ikon (`ic_lasso`, `ic_palette`, `ic_line_weight`, `ic_copy`, `ic_paste`, `ic_delete`): Favori kalem çubuğuna Kement düğmesi, yüzen `cardLassoActions` aksiyon çubuğu, palet renk seçici (`showLassoColorDialog`) ve kalınlık kaydırıcısı (`showLassoWidthDialog`) eklendi.
-  - `LassoToolTest.kt`: Poligon içi test, kement/dokunma seçimi, taşıma/ölçekleme/döndürme/renk-kalınlık güncelleme, yapıştırma klonlama ve Undo/Redo akışını doğrulayan 3 yeni birim testi eklendi.
-- **Doğrulama:** `./gradlew assembleDebug assembleRelease testDebugUnitTest --stacktrace` başarıyla geçti (`BUILD SUCCESSFUL in 40s`, **59/59 birim test**: `LassoToolTest` 3/3 + `PageNavigatorAndBookmarksTest` 2/2 + `ReadingFilterTest` 3/3 + `PdfViewportMathTest` 11/11 + `CoverThumbnailStoreTest` 2/2 + `LibraryRepositoryTest` 4/4 + `SidecarBinaryCodecTest` 5/5 + `StrokeEraserAndShapeTest` 8/8 + `GestureStateMachineTest` 13/13 + `InkCommandStackTest` 4/4 + `GestureConfigTest` 4/4; `lintVitalRelease` temiz).
+- **Görev 11 (`11-not-sayfalari-cpink-yedek-ve-v1-1-surum.md`) ve `CPdf v1.1` sürüm çıkışı tamamlandı:**
+  - `VirtualNotePages.kt` & `NotePageTemplateRenderer.kt`: Orijinal salt-okunur PDF'ye dokunmadan `note_pages.v1` manifestinde tutulan **Sanal Not Sayfaları** (`BLANK`, `LINED`, `GRID`, `DOTS`), `PageSlot` indeks eşlemesi, monoton artan `noteId` (`storagePageId >= 1_000_000`) ve Normal/Sepya/Gece okuma filtrelerine uyumlu vektör şablon çizimi eklendi.
+  - `PdfDocumentSession.kt`, `PdfRenderCoordinator.kt`, `PdfPageMetrics.kt`, `PageInkLayer.kt` & `InkSidecarRepository.kt`: Karışık PDF + sanal not slotları için sayfa düzeni, `layoutGeneration` koruması, not sayfası küçük resim üretimi, ekle/sil yaşam döngüsü ve `migrateDocumentSidecars` sırasında `note_pages.v1` taşınması sağlandı.
+  - `PdfCanvasView.kt`, `PdfVectorExporter.kt`, `PageNavigatorModels.kt`, `PageThumbnailAdapter.kt`, `PageNavigatorSheet.kt`, `EditorActivity.kt`, `sheet_page_navigator.xml`, `item_page_thumbnail.xml`: PDF tuvalinde, Kement/Silgi/Undo/Redo akışında, yer imlerinde, sayfa küçük resim ızgarasında ve vektör PDF dışa aktarımında ara not sayfaları tam entegre edildi.
+  - `CpinkBackupManager.kt`, `LibraryRepository.kt`, `MainActivity.kt`, `activity_main.xml`, `ic_backup.xml`: Tüm kütüphane klasörlerini (renkler dahil), belge kayıtlarını, yer imlerini, sanal not haritalarını ve binary mürekkep sidecar dosyalarını ZIP tabanlı `.cpink` paketine dışa/içe aktaran, ZIP Slip + boyut korumalı ve çakışma güvenli/idempotent birleştirme yapan yedekleme sistemi eklendi.
+  - `app/build.gradle.kts` (`versionCode = 2`, `versionName = "1.1"`) güncellendi, `apkler/CPdf-v1.1.apk` (`16M`, `CPdf-v1.0.apk` korunarak) üretildi.
+  - `VirtualNotePagesTest.kt` (3 test) & `CpinkBackupManagerTest.kt` (3 test) eklendi.
+- **Doğrulama:** `./gradlew assembleDebug assembleRelease testDebugUnitTest --stacktrace` başarıyla geçti (`BUILD SUCCESSFUL in 26s`, **65/65 birim test**: `VirtualNotePagesTest` 3/3 + `CpinkBackupManagerTest` 3/3 + `LassoToolTest` 3/3 + `PageNavigatorAndBookmarksTest` 2/2 + `ReadingFilterTest` 3/3 + `PdfViewportMathTest` 11/11 + `CoverThumbnailStoreTest` 2/2 + `LibraryRepositoryTest` 4/4 + `SidecarBinaryCodecTest` 5/5 + `StrokeEraserAndShapeTest` 8/8 + `GestureStateMachineTest` 13/13 + `InkCommandStackTest` 4/4 + `GestureConfigTest` 4/4; sıfır Kotlin uyarısı; `lintVitalRelease` temiz).
 
 ## Çalışma Günlüğü
 
@@ -33,3 +35,4 @@
 - **2026-12-05:** **Görev 08 (Tam ekran modu, sağ kenar hızlı sayfa sürgüsü, yatay genişlik kilidi ve Normal/Gece/Sepya okuma filtreleri) tamamlandı:** `ReadingFilter`, `FastPageScrubberView`, `PdfCanvasView` ve `EditorActivity` güncellendi; `54/54` birim test + release build + `lintVitalRelease` geçti.
 - **2026-12-05:** **Görev 09 (Sayfa küçük resim ızgarası, kalıcı yer imleri ve "Sadece Notlu Sayfalar" filtresi) tamamlandı:** `PageNavigatorSheet`, `PageThumbnailLoader`, `PageThumbnailAdapter` ve `InkSidecarRepository` yer imi katmanı eklendi; `56/56` birim test + release build + `lintVitalRelease` geçti.
 - **2026-12-05:** **Görev 10 (Kement / Lasso seçim, taşıma, boyutlandırma, döndürme, renk/kalınlık güncelleme ve sayfa arası kopyala/yapıştır aracı) tamamlandı:** `LassoTool`, `LassoToolTest`, `PdfCanvasView`, `FavoritePensBarView`, `EditorActivity` ve araç çubuğu arayüzleri güncellendi; `59/59` birim test + release build + `lintVitalRelease` geçti.
+- **2026-12-06:** **Görev 11 (Sanal not sayfaları, `.cpink` yedek/geri yükleme ve `CPdf v1.1` APK çıkışı) tamamlandı:** `VirtualNotePages`, `NotePageTemplateRenderer`, `PdfDocumentSession`, `PdfVectorExporter`, `CpinkBackupManager` ve `MainActivity`/`EditorActivity` arayüzleri geliştirildi; `65/65` birim test + release build + `lintVitalRelease` temiz geçti ve `apkler/CPdf-v1.1.apk` üretildi.
